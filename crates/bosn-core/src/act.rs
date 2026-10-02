@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod v2;
+
 pub const ACT_ADAPTER_SCHEMA: u32 = 1;
 pub const ACT_VERSION: &str = "0.2.88";
 const MAX_DOCUMENT_BYTES: usize = 1 << 20;
