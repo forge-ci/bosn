@@ -15,12 +15,21 @@ pub enum InvocationMatrix {
     Exact(ActMatrixTuple),
     Unresolved,
 }
+/// Local workflows follow the producer-observed candidate. A tracked adapter
+/// cannot embed its own resulting Git commit SHA. External sources must name
+/// an immutable commit; acquisition still belongs to the trusted producer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SourceRevision {
+    Candidate,
+    ExactCommit { sha: String },
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowSource {
     pub id: String,
     pub repository: RepositoryIdentity,
-    pub commit_sha: String,
+    pub revision: SourceRevision,
     pub workflow: String,
     pub sha256: String,
     pub size: u64,
@@ -46,7 +55,6 @@ pub struct RequiredCell {
 pub struct ActAdapterV2 {
     pub schema_version: u32,
     pub repository: RepositoryIdentity,
-    pub candidate_sha: String,
     pub default_branch: String,
     pub pins: ActPins,
     pub workflows: ActWorkflows,
@@ -90,8 +98,8 @@ fn path_key(path: &[CallFrame]) -> Result<String, ActAdapterError> {
 }
 impl ActAdapterV2 {
     pub fn validate(&self) -> Result<(), ActAdapterError> {
-        if self.schema_version != 2 || !hex(&self.candidate_sha, 40) {
-            return Err(refuse("unsupported V2 schema or candidate SHA"));
+        if self.schema_version != 2 {
+            return Err(refuse("unsupported V2 schema"));
         }
         if self.cells.is_empty() || self.cells.len() > MAX_CELLS {
             return Err(refuse("empty or oversized V2 cell inventory"));
@@ -108,17 +116,22 @@ impl ActAdapterV2 {
                 .ok_or(refuse("source size overflow"))?;
             if !identifier(&source.id)
                 || !source.repository.valid()
-                || !hex(&source.commit_sha, 40)
+                || match &source.revision {
+                    SourceRevision::Candidate => source.repository != self.repository,
+                    SourceRevision::ExactCommit { sha } => {
+                        !hex(sha, 40) || source.repository == self.repository
+                    }
+                }
                 || !workflow_path(&source.workflow)
                 || !digest(&source.sha256)
                 || source.size == 0
                 || source.size > 262144
                 || total > 1048576
-                || (source.repository == self.repository && source.commit_sha != self.candidate_sha)
                 || sources.insert(source.id.as_str(), source).is_some()
                 || !physical_sources.insert((
                     source.repository.full_name(),
-                    &source.commit_sha,
+                    serde_json::to_string(&source.revision)
+                        .map_err(|_| refuse("invalid source revision"))?,
                     &source.workflow,
                 ))
             {
@@ -356,7 +369,7 @@ mod tests {
         let source = |id: &str, workflow: &str| WorkflowSource {
             id: id.into(),
             repository: repository.clone(),
-            commit_sha: "a".repeat(40),
+            revision: SourceRevision::Candidate,
             workflow: workflow.into(),
             sha256: format!("sha256:{}", "b".repeat(64)),
             size: 100,
@@ -384,7 +397,6 @@ mod tests {
         ActAdapterV2 {
             schema_version: 2,
             repository: repository.clone(),
-            candidate_sha: "a".repeat(40),
             default_branch: "main".into(),
             pins: ActPins {
                 interface_schema: 1,
@@ -457,8 +469,14 @@ mod tests {
                 0 => {
                     adapter.sources.pop();
                 }
-                1 => adapter.sources[1].commit_sha = "d".repeat(40),
-                2 => adapter.sources[1].commit_sha = "main".into(),
+                1 => {
+                    adapter.sources[1].revision = SourceRevision::ExactCommit {
+                        sha: "d".repeat(40),
+                    }
+                }
+                2 => {
+                    adapter.sources[1].revision = SourceRevision::ExactCommit { sha: "main".into() }
+                }
                 3 => adapter.sources.push(adapter.sources[1].clone()),
                 4 => adapter.sources[0].repository.owner = "foreign".into(),
                 _ => adapter.cells[1].call_path = adapter.cells[0].call_path.clone(),
@@ -581,6 +599,19 @@ mod tests {
             check_declared_workflow_bytes(&adapter, &[("root", b"data"), ("foreign", b"data")])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn external_sources_require_immutable_commit_selector() {
+        let mut adapter = fixture();
+        adapter.sources[1].repository.owner = "external".into();
+        assert!(adapter.validate().is_err());
+        adapter.sources[1].revision = SourceRevision::ExactCommit {
+            sha: "e".repeat(40),
+        };
+        adapter.validate().unwrap();
+        adapter.sources[1].revision = SourceRevision::ExactCommit { sha: "main".into() };
+        assert!(adapter.validate().is_err());
     }
 
     #[test]
