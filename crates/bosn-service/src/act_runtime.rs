@@ -1367,6 +1367,7 @@ mod tests {
         const OWNER: &str = "11111111-2222-4333-8444-555555555555";
         const SCRIPT: &str = r#"import sys,json,sqlite3,time
 db,image,mode,log=sys.argv[1:5];args=sys.argv[5:]
+if mode=='duplicate' and 'info' in args: time.sleep(0.75)
 with open(log,'a') as f: f.write(json.dumps(args)+'\n')
 con=sqlite3.connect(db)
 record=json.loads(con.execute("select detail from events where kind like 'act.engine.v1:%' order by id desc limit 1").fetchone()[0])
@@ -1421,7 +1422,11 @@ elif args[:4]==['exec',record['engine_id'],'docker','run']:
  assert not any('GITHUB_TOKEN' in x for x in args)
  expected=json.load(open(image))['runner'][0]['Id']
  assert 'ubuntu-latest='+expected in args and 'ubuntu-22.04='+expected in args
- if mode in ['timeout','dropped','duplicate']: time.sleep(4)
+ if mode=='duplicate':
+  from pathlib import Path
+  Path(log+'.barrier').write_text('driver waiting')
+  while not Path(log+'.release').exists(): time.sleep(0.01)
+ if mode in ['timeout','dropped']: time.sleep(4)
  print(json.dumps({'jobID':'lint','job':'CI/lint','matrix':{},'jobResult':'success'}))
  if mode=='unsupported': print(json.dumps({'jobID':'mac','job':'CI/mac','matrix':{},'msg':'Skipping unsupported platform macos-latest'}))
 elif args[:3]==['exec',record['engine_id'],'mkdir'] or args[:3]==['exec',record['engine_id'],'tar']: pass
@@ -1663,10 +1668,26 @@ else: raise Exception('unexpected args '+repr(args))
                 );
                 if mode == "duplicate" {
                     let mut first = Box::pin(execution);
+                    // Poll the borrowed execution until its fake driver has appended
+                    // its final command and acknowledged that it is blocked. A timeout
+                    // alone can leave an earlier child alive and writing the log.
+                    let barrier = commands.with_extension("jsonl.barrier");
+                    let barrier_deadline = std::time::Instant::now() + Duration::from_secs(10);
+                    while !barrier.exists() {
+                        assert!(
+                            std::time::Instant::now() < barrier_deadline,
+                            "first execution never acknowledged duplicate barrier"
+                        );
+                        assert!(
+                            async_engine::timeout(Duration::from_millis(20), &mut first)
+                                .await
+                                .is_err(),
+                            "first execution completed before duplicate barrier"
+                        );
+                    }
                     assert!(
-                        async_engine::timeout(Duration::from_millis(500), &mut first)
-                            .await
-                            .is_err()
+                        commands.with_extension("jsonl.barrier").exists(),
+                        "first driver did not reach duplicate barrier"
                     );
                     let ActRegistryReply::Recovery(before) = actor
                         .act_registry(ActRegistryCommand::Pending {
