@@ -40,8 +40,9 @@ type Matrix struct {
 	Tuple map[string]interface{} `json:"tuple"`
 }
 type Call struct {
-	Workflow string `json:"workflow"`
-	Job      string `json:"job"`
+	Workflow string  `json:"workflow"`
+	Job      string  `json:"job"`
+	Matrix   *Matrix `json:"matrix,omitempty"`
 }
 type Cell struct {
 	CallPath  []Call   `json:"call_path"`
@@ -122,6 +123,8 @@ func Export(raw []byte) (out Output, err error) {
 	out = Output{1, actCommit, true, []Cell{}}
 	seen := map[string]bool{}
 	outputBytes := 256
+	roots := map[string]*yaml.Node{}
+	planners := map[string]model.WorkflowPlanner{}
 	for _, w := range in.Workflows {
 		if !safePath(w.Path) || seen[w.Path] || len(w.YAML) > 256<<10 {
 			return Output{}, errors.New("unsafe, repeated or oversized workflow")
@@ -155,53 +158,99 @@ func Export(raw []byte) (out Output, err error) {
 		if e != nil {
 			return Output{}, e
 		}
-		plan, e := planner.PlanEvent(in.Event)
+		roots[w.Path] = root
+		planners[w.Path] = planner
+	}
+	visits := 0
+	var walk func(string, string, []Call, Input, []string, string, map[string]bool) error
+	walk = func(name, event string, frames []Call, ctx Input, inherited []string, parentCondition string, active map[string]bool) error {
+		visits++
+		if visits > maxCells || len(frames) >= 8 {
+			return errors.New("reusable closure bound")
+		}
+		if active[name] {
+			return errors.New("reusable workflow cycle")
+		}
+		active[name] = true
+		defer delete(active, name)
+		root := roots[name]
+		plan, e := planners[name].PlanEvent(event)
 		if e != nil {
-			return Output{}, e
+			return e
 		}
 		for _, stage := range plan.Stages {
 			for _, run := range stage.Runs {
 				j := run.Job()
 				rawJob := lookup(lookup(root, "jobs"), run.JobID)
 				matrices, reasons, e := matricesFor(j, rawJob)
+				reasons = append(append([]string{}, inherited...), reasons...)
 				if e != nil {
-					return Output{}, e
+					return e
 				}
 				labels := j.RunsOn()
 				if rn := lookup(rawJob, "runs-on"); rn != nil && rn.Kind == yaml.MappingNode {
 					reasons = append(reasons, "runner_group_shape")
 				}
 				if len(labels) > 32 {
-					return Output{}, errors.New("runner label bound")
+					return errors.New("runner label bound")
 				}
 				for _, label := range labels {
 					if len(label) > 128 || label == "" || strings.Contains(label, "${{") {
 						reasons = append(reasons, "runner_expression_or_shape")
 					}
 				}
-				if len(labels) == 0 {
+				if len(labels) == 0 && j.Uses == "" {
 					reasons = append(reasons, "runner_unavailable")
 				}
-				if j.Uses != "" {
-					reasons = append(reasons, "reusable_workflow_not_expanded")
-				}
+
 				needs := j.Needs()
 				sort.Strings(needs)
 				if len(needs) > 0 {
 					reasons = append(reasons, "needs_runtime_state")
 				}
 				for _, m := range matrices {
-					c := Cell{[]Call{{w.Path, run.JobID}}, w.Path, run.JobID, labels, m, "enabled", append([]string{}, reasons...), needs}
+					frame := Call{Workflow: name, Job: run.JobID, Matrix: &m}
+					cp := append(append([]Call{}, frames...), frame)
+					c := Cell{cp, name, run.JobID, labels, m, parentCondition, append([]string{}, reasons...), needs}
 					if predicate := lookup(rawJob, "if"); len(c.Reasons) == 0 && predicate != nil {
 						if predicate.Kind != yaml.ScalarNode {
 							c.Reasons = append(c.Reasons, "condition_shape")
 						} else {
-							c.Condition, e = condition(predicate.Value, in)
+							ownCondition, ce := condition(predicate.Value, ctx)
+							e = ce
+							if c.Condition != "skipped" {
+								c.Condition = ownCondition
+							}
 							if e != nil {
 								c.Reasons = append(c.Reasons, e.Error())
 							}
 						}
 					}
+					if j.Uses != "" {
+						target := strings.TrimPrefix(j.Uses, "./")
+						if strings.HasPrefix(j.Uses, "./") && safePath(target) && roots[target] != nil && m.Kind != "unresolved" {
+							child := ctx
+							child.Inputs, e = reusableInputs(rawJob, roots[target])
+							nextReasons := append([]string{}, c.Reasons...)
+							if e != nil {
+								nextReasons = append(nextReasons, e.Error())
+								if e.Error() == "reusable_call_declaration_unavailable" {
+									c.Reasons = nextReasons
+									c.Condition = "unresolved"
+									goto emitCell
+								}
+							}
+							if lookup(rawJob, "secrets") != nil {
+								nextReasons = append(nextReasons, "reusable_secrets_unresolved")
+							}
+							if e = walk(target, "workflow_call", cp, child, nextReasons, c.Condition, active); e != nil {
+								return e
+							}
+							continue
+						}
+						c.Reasons = append(c.Reasons, "reusable_workflow_not_expanded")
+					}
+				emitCell:
 					if len(c.Reasons) > 0 {
 						c.Condition = "unresolved"
 						sort.Strings(c.Reasons)
@@ -209,14 +258,20 @@ func Export(raw []byte) (out Output, err error) {
 					encoded, _ := json.Marshal(c)
 					outputBytes += len(encoded) + 1
 					if outputBytes > 4<<20 {
-						return Output{}, errors.New("aggregate output byte limit")
+						return errors.New("aggregate output byte limit")
 					}
 					out.Cells = append(out.Cells, c)
 					if len(out.Cells) > maxCells {
-						return Output{}, errors.New("cell expansion bound")
+						return errors.New("cell expansion bound")
 					}
 				}
 			}
+		}
+		return nil
+	}
+	for _, w := range in.Workflows {
+		if e := walk(w.Path, in.Event, nil, in, nil, "enabled", map[string]bool{}); e != nil {
+			return Output{}, e
 		}
 	}
 	sort.Slice(out.Cells, func(i, j int) bool {
@@ -564,4 +619,123 @@ func contextBound(v interface{}, depth int, nodes *int) error {
 		}
 	}
 	return nil
+}
+
+// Inputs are documentary literals only. Runtime-derived expressions stay unresolved.
+func reusableInputs(caller, target *yaml.Node) (map[string]interface{}, error) {
+	result := map[string]interface{}{}
+	on := lookup(target, "on")
+	declaration := lookup(on, "workflow_call")
+	hasCall := declaration != nil
+	if on != nil && on.Kind == yaml.ScalarNode && on.Value == "workflow_call" {
+		hasCall = true
+	}
+	if on != nil && on.Kind == yaml.SequenceNode {
+		for _, event := range on.Content {
+			if event.Kind == yaml.ScalarNode && event.Value == "workflow_call" {
+				hasCall = true
+			}
+		}
+	}
+	if !hasCall {
+		return result, errors.New("reusable_call_declaration_unavailable")
+	}
+	specs := lookup(declaration, "inputs")
+	with := lookup(caller, "with")
+	if with != nil && with.Kind != yaml.MappingNode {
+		return result, errors.New("reusable_input_shape")
+	}
+	if with != nil {
+		for i := 0; i < len(with.Content); i += 2 {
+			if lookup(specs, with.Content[i].Value) == nil {
+				return result, errors.New("reusable_input_unknown")
+			}
+		}
+	}
+	if specs == nil {
+		return result, nil
+	}
+	if specs.Kind != yaml.MappingNode || len(specs.Content) > 64 {
+		return result, errors.New("reusable_input_shape")
+	}
+	for i := 0; i < len(specs.Content); i += 2 {
+		key, spec := specs.Content[i].Value, specs.Content[i+1]
+		value := lookup(with, key)
+		if value == nil {
+			value = lookup(spec, "default")
+		}
+		typ := lookup(spec, "type")
+		if typ == nil {
+			return result, errors.New("reusable_input_type")
+		}
+		if value == nil {
+			required := lookup(spec, "required")
+			if required != nil {
+				flag, err := literalBool(required)
+				if err != nil {
+					return result, err
+				}
+				if flag {
+					return result, errors.New("reusable_input_required")
+				}
+			}
+			switch typ.Value {
+			case "boolean":
+				result[key] = false
+			case "string":
+				result[key] = ""
+			case "number":
+				result[key] = float64(0)
+			default:
+				return result, errors.New("reusable_input_type")
+			}
+			continue
+		}
+		if value.Kind != yaml.ScalarNode || strings.Contains(value.Value, "${{") {
+			return result, errors.New("reusable_input_unresolved")
+		}
+		switch typ.Value {
+		case "boolean":
+			flag, err := literalBool(value)
+			if err != nil {
+				return result, err
+			}
+			result[key] = flag
+		case "string":
+			if value.Tag != "!!str" {
+				return result, errors.New("reusable_input_type")
+			}
+			result[key] = value.Value
+		case "number":
+			if value.Tag != "!!int" {
+				return result, errors.New("reusable_input_type")
+			}
+			n := json.Number(value.Value)
+			if err := contextBound(n, 0, new(int)); err != nil {
+				return result, err
+			}
+			f, err := n.Float64()
+			if err != nil {
+				return result, errors.New("reusable_input_number")
+			}
+			result[key] = f
+		default:
+			return result, errors.New("reusable_input_type")
+		}
+	}
+	if e := contextBound(result, 0, new(int)); e != nil {
+		return result, e
+	}
+	return result, nil
+}
+
+func literalBool(node *yaml.Node) (bool, error) {
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!bool" {
+		return false, errors.New("reusable_input_type")
+	}
+	var value bool
+	if err := node.Decode(&value); err != nil {
+		return false, errors.New("reusable_input_type")
+	}
+	return value, nil
 }

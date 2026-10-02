@@ -19,7 +19,7 @@ Input version 1:
 ```
 
 Output version 1 contains `act_commit`, `declaration_only:true`, and `cells`.
-Every cell has `workflow`, `job`, `call_path:[{"workflow":...,"job":...}]`,
+Every cell has `workflow`, `job`, `call_path:[{"workflow":...,"job":...,"matrix":{...}}]`,
 `runner_labels`, `matrix:{"kind":"no_matrix|exact|unresolved","tuple":null|{...}}`,
 `condition:"enabled|skipped|unresolved"`, optional `unresolved_reasons`, and `needs`.
 An exact empty tuple serializes as `{}`. NoMatrix is produced only when the
@@ -39,9 +39,15 @@ upstream matrix expansion. Output ordering is deterministic.
 This initial subset supports static matrix axes/include/exclude, static runner
 labels, and function-free conditions over explicitly supplied github/inputs/vars
 properties. Absent properties, indexing/wildcards, functions (including status
-and hashFiles), dynamic matrix/runner expressions, jobs with needs, and local
-or remote reusable calls remain unresolved. Reusable calls retain their root
-call identity; their leaf graph is deliberately not expanded. No secrets or
+and hashFiles), dynamic matrix/runner expressions, jobs with needs, remote
+reusable calls, missing local workflows, and runtime-derived reusable inputs
+remain unresolved. Repository-local calls expand only from the supplied inventory,
+never the filesystem or network. Ordered root-to-leaf frames retain each caller
+matrix kind and tuple, so repeated leaf calls and caller shards remain distinct.
+Cycles refuse; call depth is at most 8 and total workflow invocations at most
+4,096. Called workflows must declare workflow_call. Declared literal inputs and
+defaults are type-checked; unavailable required inputs, expressions, and secrets
+remain unresolved and cannot make descendants enabled. No secrets or
 ambient environment form evaluator context. Dynamic outputs genuinely cannot
 be known before prerequisite execution. A future upstream export API can expand
 this subset without substituting guessed state.

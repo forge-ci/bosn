@@ -191,3 +191,111 @@ func TestStandaloneParentPathRefused(t *testing.T) {
 		t.Fatal("unsafe workflow path exported")
 	}
 }
+func localInventory(root, leaf string) []byte {
+	b, _ := json.Marshal(Input{Version: 1, Event: "push", Workflows: []WorkflowInput{{".github/workflows/root.yml", root}, {".github/workflows/leaf.yml", leaf}}})
+	return b
+}
+func TestLocalReusableRepeatedLeavesAndCallerMatrix(t *testing.T) {
+	root := "on: push\njobs:\n  first:\n    uses: ./.github/workflows/leaf.yml\n  second:\n    uses: ./.github/workflows/leaf.yml\n    strategy:\n      matrix:\n        shard: [one, two]\n"
+	leaf := "on: workflow_call\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps: [{run: echo fixture}]\n"
+	out, e := Export(localInventory(root, leaf))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(out.Cells) != 3 {
+		t.Fatalf("expected three physical leaf invocations: %+v", out)
+	}
+	keys := map[string]bool{}
+	for _, c := range out.Cells {
+		if c.Workflow != ".github/workflows/leaf.yml" || c.Condition != "enabled" || len(c.CallPath) != 2 {
+			t.Fatal(c)
+		}
+		b, _ := json.Marshal(c.CallPath)
+		if keys[string(b)] {
+			t.Fatal("collapsed call identity")
+		}
+		keys[string(b)] = true
+	}
+}
+func TestLocalReusableCycleMissingAndInputs(t *testing.T) {
+	cycle := "on: [push, workflow_call]\njobs:\n  recurse:\n    uses: ./.github/workflows/root.yml\n"
+	b, _ := json.Marshal(Input{Version: 1, Event: "push", Workflows: []WorkflowInput{{".github/workflows/root.yml", cycle}}})
+	if _, e := Export(b); e == nil {
+		t.Fatal("cycle accepted")
+	}
+	leaf := "on:\n  workflow_call:\n    inputs:\n      enabled:\n        type: boolean\n        required: true\njobs:\n  test:\n    if: inputs.enabled\n    runs-on: ubuntu-latest\n    steps: [{run: echo fixture}]\n"
+	for _, tc := range []struct{ with, condition string }{{"    with:\n      enabled: true\n", "enabled"}, {"    with:\n      enabled: false\n", "skipped"}, {"", "unresolved"}, {"    with:\n      enabled: ${{ needs.build.outputs.enabled }}\n", "unresolved"}} {
+		root := "on: push\njobs:\n  call:\n    uses: ./.github/workflows/leaf.yml\n" + tc.with
+		out, e := Export(localInventory(root, leaf))
+		if e != nil || len(out.Cells) != 1 || out.Cells[0].Condition != tc.condition {
+			t.Fatal(tc, out, e)
+		}
+	}
+	missing := "on: push\njobs:\n  call:\n    uses: ./.github/workflows/missing.yml\n"
+	out, e := Export(localInventory(missing, leaf))
+	if e != nil || len(out.Cells) != 1 || out.Cells[0].Condition != "unresolved" {
+		t.Fatal(out, e)
+	}
+}
+func TestLocalReusableBoundaries(t *testing.T) {
+	leaf := "on: workflow_call\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps: [{run: echo fixture}]\n"
+	for _, extra := range []string{"    needs: build\n", "    secrets: inherit\n"} {
+		root := "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps: [{run: echo fixture}]\n  call:\n    uses: ./.github/workflows/leaf.yml\n" + extra
+		out, e := Export(localInventory(root, leaf))
+		if e != nil {
+			t.Fatal(e)
+		}
+		found := false
+		for _, c := range out.Cells {
+			if c.Workflow == ".github/workflows/leaf.yml" {
+				found = true
+				if c.Condition != "unresolved" {
+					t.Fatal(c)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing leaf")
+		}
+	}
+	root := "on: push\njobs:\n  call:\n    uses: ./.github/workflows/leaf.yml\n"
+	out, e := Export(localInventory(root, "on: pull_request\njobs:\n  test:\n    runs-on: ubuntu-latest\n"))
+	if e != nil || len(out.Cells) != 1 || out.Cells[0].Condition != "unresolved" {
+		t.Fatal(out, e)
+	}
+	inventory := []WorkflowInput{}
+	for i := 0; i < 9; i++ {
+		event := "workflow_call"
+		if i == 0 {
+			event = "push"
+		}
+		body := "on: " + event + "\njobs:\n  call:\n    uses: ./.github/workflows/w" + strconv.Itoa(i+1) + ".yml\n"
+		inventory = append(inventory, WorkflowInput{".github/workflows/w" + strconv.Itoa(i) + ".yml", body})
+	}
+	b, _ := json.Marshal(Input{Version: 1, Event: "push", Workflows: inventory})
+	if _, e := Export(b); e == nil {
+		t.Fatal("closure depth accepted")
+	}
+}
+func TestLocalReusableMixedCaseBooleans(t *testing.T) {
+	for _, literal := range []string{"True", "TRUE", "true"} {
+		leaf := "on:\n  workflow_call:\n    inputs:\n      enabled:\n        type: boolean\n        required: " + literal + "\njobs:\n  test:\n    if: '!inputs.enabled'\n    runs-on: ubuntu-latest\n    steps: [{run: echo fixture}]\n"
+		root := "on: push\njobs:\n  call:\n    uses: ./.github/workflows/leaf.yml\n"
+		out, e := Export(localInventory(root, leaf))
+		if e != nil || len(out.Cells) != 1 || out.Cells[0].Condition != "unresolved" {
+			t.Fatalf("required %s: %+v %v", literal, out, e)
+		}
+		out, e = Export(localInventory(root+"    with:\n      enabled: "+literal+"\n", leaf))
+		if e != nil || len(out.Cells) != 1 || out.Cells[0].Condition != "skipped" {
+			t.Fatalf("value %s: %+v %v", literal, out, e)
+		}
+	}
+	for _, literal := range []string{"False", "FALSE"} {
+		leaf := "on:\n  workflow_call:\n    inputs:\n      enabled:\n        type: boolean\n        required: " + literal + "\njobs:\n  test:\n    if: '!inputs.enabled'\n    runs-on: ubuntu-latest\n    steps: [{run: echo fixture}]\n"
+		root := "on: push\njobs:\n  call:\n    uses: ./.github/workflows/leaf.yml\n    with:\n      enabled: " + literal + "\n"
+		out, e := Export(localInventory(root, leaf))
+		if e != nil || len(out.Cells) != 1 || out.Cells[0].Condition != "enabled" {
+			t.Fatal(literal, out, e)
+		}
+	}
+}
