@@ -180,3 +180,14 @@ func TestWorkflowPathsAndIncludeOnly(t *testing.T) {
 		t.Fatal("foreign exclude axis")
 	}
 }
+
+func TestStandaloneParentPathRefused(t *testing.T) {
+	if safePath("..") {
+		t.Fatal("standalone parent path accepted")
+	}
+	in := Input{Version: 1, Event: "push", Workflows: []WorkflowInput{{"..", workflow("", "")}}}
+	raw, _ := json.Marshal(in)
+	if _, err := Export(raw); err == nil {
+		t.Fatal("unsafe workflow path exported")
+	}
+}

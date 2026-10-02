@@ -227,7 +227,7 @@ func Export(raw []byte) (out Output, err error) {
 	return out, nil
 }
 func safePath(p string) bool {
-	return len(p) > 0 && len(p) <= 1024 && !strings.ContainsAny(p, "\\\x00") && strings.IndexFunc(p, unicode.IsControl) < 0 && !strings.HasPrefix(p, "/") && path.Clean(p) == p && p != "." && !strings.HasPrefix(p, "../")
+	return len(p) > 0 && len(p) <= 1024 && !strings.ContainsAny(p, "\\\x00") && strings.IndexFunc(p, unicode.IsControl) < 0 && !strings.HasPrefix(p, "/") && path.Clean(p) == p && p != "." && p != ".." && !strings.HasPrefix(p, "../")
 }
 func validateYAML(raw string) (*yaml.Node, error) {
 	var doc yaml.Node
