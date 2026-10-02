@@ -254,7 +254,7 @@ fn option<'a>(
         .ok_or("missing required adapter plan option")
 }
 fn declared_adapter_plan(
-    adapter: &bosn_core::act::ActAdapterV1,
+    adapter: &bosn_core::act::v2::VersionedActAdapter,
     values: &std::collections::BTreeMap<String, String>,
     actual_sha: &str,
 ) -> Result<Value, &'static str> {
@@ -310,9 +310,22 @@ fn declared_adapter_plan(
         base_sha,
         pull_request,
     };
-    let plan = resolve_act_event(adapter, event, mode, &source).map_err(|error| error.0)?;
+    use bosn_core::act::v2::{VersionedActAdapter, resolve_event_v2};
+    let (schema, plan) = match adapter {
+        VersionedActAdapter::V1(adapter) => (
+            1,
+            serde_json::to_value(
+                resolve_act_event(adapter, event, mode, &source).map_err(|e| e.0)?,
+            ),
+        ),
+        VersionedActAdapter::V2(adapter) => (
+            2,
+            serde_json::to_value(resolve_event_v2(adapter, event, mode, &source).map_err(|e| e.0)?),
+        ),
+    };
+    let plan = plan.map_err(|_| "adapter plan serialization refused")?;
     Ok(
-        json!({"action":"act_adapter_plan", "schema_version":1, "plan":plan, "source_metadata_verified":false, "source_metadata_scope":"operator-supplied repository and PR metadata; only checkout HEAD and cleanliness observed", "merged_candidate_verified":false, "fleet_pin_verified":false, "binary_pin_verified":false, "executable":false, "docker_resources_tracked":false, "reason":"declarations require authenticated metadata, actual graph matching, and runtime ownership before execution"}),
+        json!({"action":"act_adapter_plan", "schema_version":schema, "plan":plan, "source_metadata_verified":false, "source_metadata_scope":"operator-supplied repository and PR metadata; only checkout HEAD and cleanliness observed", "merged_candidate_verified":false, "fleet_pin_verified":false, "binary_pin_verified":false, "executable":false, "docker_resources_tracked":false, "reason":"declarations require authenticated metadata, actual graph matching, and runtime ownership before execution"}),
     )
 }
 fn adapter_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, &'static str> {
@@ -456,16 +469,41 @@ fn adapter_plan(arguments: Vec<OsString>) {
         option(&values, "--adapter").unwrap_or_else(|error| fail(error)),
     )
     .unwrap_or_else(|error| fail(error));
-    let adapter =
-        bosn_core::act::parse_act_adapter_json(&bytes).unwrap_or_else(|error| fail(error.0));
-    for workflow in adapter
-        .workflows
+    use bosn_core::act::v2::{SourceRevision, VersionedActAdapter};
+    let adapter = bosn_core::act::v2::parse_versioned_adapter(&bytes).unwrap_or_else(|e| fail(e.0));
+    let workflows = match &adapter {
+        VersionedActAdapter::V1(adapter) => &adapter.workflows,
+        VersionedActAdapter::V2(adapter) => &adapter.workflows,
+    };
+    for workflow in workflows
         .pull_request
         .iter()
-        .chain(&adapter.workflows.push)
-        .chain(&adapter.workflows.release)
+        .chain(&workflows.push)
+        .chain(&workflows.release)
     {
         committed_adapter_file(&root, workflow).unwrap_or_else(|error| fail(error));
+    }
+    if let VersionedActAdapter::V2(adapter) = &adapter {
+        if adapter
+            .sources
+            .iter()
+            .any(|s| s.revision != SourceRevision::Candidate)
+        {
+            fail("external workflow acquisition requires authenticated producer observations");
+        }
+        let blobs: Vec<_> = adapter
+            .sources
+            .iter()
+            .map(|s| {
+                (
+                    s.id.as_str(),
+                    committed_adapter_file(&root, &s.workflow).unwrap_or_else(|e| fail(e)),
+                )
+            })
+            .collect();
+        let borrowed: Vec<_> = blobs.iter().map(|(id, b)| (*id, b.as_slice())).collect();
+        bosn_core::act::v2::check_declared_workflow_bytes(adapter, &borrowed)
+            .unwrap_or_else(|e| fail(e.0));
     }
     let result = declared_adapter_plan(&adapter, &values, sha).unwrap_or_else(|error| fail(error));
     adapter_checkout(&root, sha).unwrap_or_else(|error| fail(error));
@@ -782,9 +820,9 @@ fn fail(message: &str) -> ! {
 #[cfg(test)]
 mod adapter_plan_tests {
     use super::*;
-    fn fixture() -> bosn_core::act::ActAdapterV1 {
+    fn fixture() -> bosn_core::act::v2::VersionedActAdapter {
         let digest = format!("sha256:{}", "a".repeat(64));
-        bosn_core::act::parse_act_adapter_json(&serde_json::to_vec(&json!({
+        bosn_core::act::v2::parse_versioned_adapter(&serde_json::to_vec(&json!({
             "schema_version":1,"repository":{"owner":"FastLED","name":"cli"},"default_branch":"main",
             "pins":{"interface_schema":1,"act_version":"0.2.88","act_binary_digest":digest,"engine_manifest_digest":digest,"engine_config_digest":digest,"runner_manifest_digest":digest,"runner_config_digest":digest},
             "workflows":{"pull_request":[".github/workflows/ci.yml"],"push":[".github/workflows/ci.yml"],"release":[".github/workflows/ci.yml"]},
@@ -865,6 +903,80 @@ mod adapter_plan_tests {
             result["plan"]["event_payload"]["pull_request"]["user"]["login"],
             "contributor"
         );
+    }
+
+    #[test]
+    fn v2_operator_plan_retains_reused_leaf_and_candidate_expectations() {
+        use bosn_core::act::v2::{
+            ActAdapterV2, CallFrame, InvocationMatrix, RequiredCell, SourceRevision,
+            VersionedActAdapter, WorkflowSource,
+        };
+        let VersionedActAdapter::V1(v1) = fixture() else {
+            panic!("V1 fixture")
+        };
+        let root = ".github/workflows/ci.yml";
+        let leaf = ".github/workflows/test.yml";
+        let sources = [("root", root), ("leaf", leaf)]
+            .into_iter()
+            .map(|(id, workflow)| WorkflowSource {
+                id: id.into(),
+                repository: v1.repository.clone(),
+                revision: SourceRevision::Candidate,
+                workflow: workflow.into(),
+                sha256: format!("sha256:{}", "a".repeat(64)),
+                size: 4,
+            })
+            .collect();
+        let cells = v1
+            .cells
+            .iter()
+            .map(|c| RequiredCell {
+                id: c.id.clone(),
+                runner: c.runner.clone(),
+                proof_scope: c.proof_scope,
+                call_path: vec![
+                    CallFrame {
+                        source: "root".into(),
+                        workflow: root.into(),
+                        job: c.job.clone(),
+                        matrix: InvocationMatrix::NoMatrix,
+                    },
+                    CallFrame {
+                        source: "leaf".into(),
+                        workflow: leaf.into(),
+                        job: "test".into(),
+                        matrix: InvocationMatrix::NoMatrix,
+                    },
+                ],
+            })
+            .collect();
+        let adapter = VersionedActAdapter::V2(ActAdapterV2 {
+            schema_version: 2,
+            repository: v1.repository,
+            default_branch: v1.default_branch,
+            pins: v1.pins,
+            workflows: v1.workflows,
+            sources,
+            cells,
+            tiers: v1.tiers,
+            release_inputs: v1.release_inputs,
+            permitted_secrets: vec![],
+        });
+        let result =
+            declared_adapter_plan(&adapter, &options("pull_request", "full"), &"a".repeat(40))
+                .unwrap();
+        assert_eq!(result["schema_version"], 2);
+        let cells = result["plan"]["required_cells"].as_array().unwrap();
+        assert_eq!(cells.len(), 3);
+        assert_eq!(cells[0]["call_path"][1]["job"], "test");
+        assert_ne!(
+            cells[0]["call_path"][0]["job"],
+            cells[1]["call_path"][0]["job"]
+        );
+        assert_eq!(result["plan"]["sources"][1]["commit_sha"], "a".repeat(40));
+        assert_eq!(result["source_metadata_verified"], false);
+        assert_eq!(result["executable"], false);
+        assert_eq!(result["plan"]["graph_matched"], false);
     }
     #[test]
     fn adapter_event_matrix_and_identity_refusals_are_explicit() {

@@ -187,19 +187,91 @@ impl ActAdapterV2 {
                 matrix: None,
             });
         }
+        self.legacy_shell(converted).validate()
+    }
+
+    fn legacy_shell(&self, cells: Vec<ActRequiredCell>) -> ActAdapterV1 {
         ActAdapterV1 {
             schema_version: 1,
             repository: self.repository.clone(),
             default_branch: self.default_branch.clone(),
             pins: self.pins.clone(),
             workflows: self.workflows.clone(),
-            cells: converted,
+            cells,
             tiers: self.tiers.clone(),
             release_inputs: self.release_inputs.clone(),
             permitted_secrets: self.permitted_secrets.clone(),
         }
-        .validate()
     }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SourceExpectation {
+    pub declaration: WorkflowSource,
+    pub commit_sha: String,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct DeclaredPlanV2 {
+    pub schema_version: u32,
+    pub event_name: String,
+    pub event_payload: Value,
+    pub workflows: Vec<String>,
+    pub sources: Vec<SourceExpectation>,
+    pub required_cells: Vec<RequiredCell>,
+    pub github_only_required: Vec<String>,
+    pub declaration_only: bool,
+    pub graph_matched: bool,
+}
+/// Uses the same event contract as V1. The source context is supplied by the
+/// producer; this pure function neither authenticates it nor acquires blobs.
+pub fn resolve_event_v2(
+    adapter: &ActAdapterV2,
+    event: ActEvent,
+    mode: ActMode,
+    source: &ActSourceContext,
+) -> Result<DeclaredPlanV2, ActAdapterError> {
+    adapter.validate()?;
+    let shell = adapter.legacy_shell(
+        adapter
+            .cells
+            .iter()
+            .map(|cell| ActRequiredCell {
+                id: cell.id.clone(),
+                workflow: cell.call_path[0].workflow.clone(),
+                job: cell.id.clone(),
+                runner: cell.runner.clone(),
+                proof_scope: cell.proof_scope,
+                matrix: None,
+            })
+            .collect(),
+    );
+    let common = resolve_act_event(&shell, event, mode, source)?;
+    let indexed: BTreeMap<_, _> = adapter.cells.iter().map(|c| (c.id.as_str(), c)).collect();
+    Ok(DeclaredPlanV2 {
+        schema_version: 2,
+        event_name: common.event_name,
+        event_payload: common.event_payload,
+        workflows: common.workflows,
+        sources: adapter
+            .sources
+            .iter()
+            .map(|s| SourceExpectation {
+                declaration: s.clone(),
+                commit_sha: match &s.revision {
+                    SourceRevision::Candidate => source.current_sha.clone(),
+                    SourceRevision::ExactCommit { sha } => sha.clone(),
+                },
+            })
+            .collect(),
+        required_cells: common
+            .required_cells
+            .iter()
+            .map(|c| indexed[c.id.as_str()].clone())
+            .collect(),
+        github_only_required: common.github_only_required,
+        declaration_only: true,
+        graph_matched: false,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -612,6 +684,33 @@ mod tests {
         adapter.validate().unwrap();
         adapter.sources[1].revision = SourceRevision::ExactCommit { sha: "main".into() };
         assert!(adapter.validate().is_err());
+    }
+
+    #[test]
+    fn event_resolution_binds_candidate_and_preserves_full_invocations() {
+        let adapter = fixture();
+        let mut source = ActSourceContext {
+            repository: adapter.repository.clone(),
+            current_sha: "a".repeat(40),
+            base_sha: Some("b".repeat(40)),
+            pull_request: None,
+        };
+        let plan = resolve_event_v2(&adapter, ActEvent::Release, ActMode::Full, &source).unwrap();
+        assert_eq!(plan.required_cells, adapter.cells);
+        assert!(
+            plan.sources
+                .iter()
+                .all(|s| s.commit_sha == source.current_sha)
+        );
+        assert_eq!(
+            plan.event_payload["inputs"]["candidate_sha"],
+            source.current_sha
+        );
+        assert!(plan.declaration_only && !plan.graph_matched);
+        assert!(resolve_event_v2(&adapter, ActEvent::Push, ActMode::Full, &source).is_err());
+        assert!(resolve_event_v2(&adapter, ActEvent::Release, ActMode::Minimal, &source).is_err());
+        source.repository.owner = "foreign".into();
+        assert!(resolve_event_v2(&adapter, ActEvent::Release, ActMode::Full, &source).is_err());
     }
 
     #[test]

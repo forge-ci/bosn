@@ -104,6 +104,114 @@ fn commit_workflow(root: &std::path::Path, workflow: &str) -> String {
     String::from_utf8(head.stdout).unwrap().trim().to_owned()
 }
 
+#[test]
+fn v2_plan_checks_actual_committed_reusable_source_bytes() {
+    use kernal_api::hash::Sha256Hasher;
+    use serde_json::{Value, json};
+    let root = tempfile::tempdir().unwrap();
+    let workflow = ".github/workflows/ci.yml";
+    let leaf = ".github/workflows/test.yml";
+    fs::create_dir_all(root.path().join(".github/workflows")).unwrap();
+    fs::create_dir_all(root.path().join("ci")).unwrap();
+    let sources = [
+        (
+            "root",
+            workflow,
+            "name: CI\non: push\njobs:\n  first:\n    uses: ./.github/workflows/test.yml\n  second:\n    uses: ./.github/workflows/test.yml\n",
+        ),
+        (
+            "leaf",
+            leaf,
+            "on: workflow_call\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n",
+        ),
+    ];
+    for (_, path, bytes) in sources {
+        fs::write(root.path().join(path), bytes).unwrap();
+    }
+    let repository = json!({"owner":"owner","name":"repo"});
+    let pin = format!("sha256:{}", "a".repeat(64));
+    let cells: Vec<_> = ["first", "second"].into_iter().map(|caller| json!({
+        "id":caller,"runner":"ubuntu-latest","proof_scope":"local_linux",
+        "call_path":[
+            {"source":"root","workflow":workflow,"job":caller,"matrix":{"kind":"no_matrix"}},
+            {"source":"leaf","workflow":leaf,"job":"test","matrix":{"kind":"no_matrix"}}
+        ]
+    })).collect();
+    let inventory: Vec<_> = sources
+        .iter()
+        .map(|(id, path, bytes)| {
+            json!({
+                "id":id,"repository":repository,"revision":{"kind":"candidate"},"workflow":path,
+                "sha256":format!("sha256:{}", Sha256Hasher::digest(bytes.as_bytes())),"size":bytes.len()
+            })
+        })
+        .collect();
+    let mut adapter = json!({
+        "schema_version":2,"repository":repository,"default_branch":"main",
+        "pins":{"interface_schema":1,"act_version":"0.2.88","act_binary_digest":pin,"engine_manifest_digest":pin,"engine_config_digest":pin,"runner_manifest_digest":pin,"runner_config_digest":pin},
+        "workflows":{"pull_request":[workflow],"push":[workflow],"release":[workflow]},
+        "sources":inventory,"cells":cells,
+        "tiers":{"minimal":["first"],"test":["first","second"],"full":["first","second"]},
+        "release_inputs":{"candidate_sha":"candidate","full_mode":"tier","full_mode_value":"full","version":null},
+        "permitted_secrets":[]
+    });
+    let invoke = |sha: &str| {
+        Command::new(env!("CARGO_BIN_EXE_bosn"))
+            .args([
+                "act",
+                "plan",
+                "--adapter",
+                "ci/bosn-act.json",
+                "--workspace",
+            ])
+            .arg(root.path())
+            .args([
+                "--event",
+                "release",
+                "--mode",
+                "full",
+                "--sha",
+                sha,
+                "--repo-owner",
+                "owner",
+                "--repo-name",
+                "repo",
+                "--json",
+            ])
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        root.path().join("ci/bosn-act.json"),
+        serde_json::to_vec(&adapter).unwrap(),
+    )
+    .unwrap();
+    let sha = commit_workflow(root.path(), workflow);
+    let result = invoke(&sha);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let value: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(value["schema_version"], 2);
+    assert_eq!(value["plan"]["required_cells"].as_array().unwrap().len(), 2);
+    assert_eq!(value["plan"]["sources"][1]["commit_sha"], sha);
+    assert_eq!(value["source_metadata_verified"], false);
+    assert_eq!(value["executable"], false);
+    adapter["sources"][1]["sha256"] = json!(format!("sha256:{}", "f".repeat(64)));
+    fs::write(
+        root.path().join("ci/bosn-act.json"),
+        serde_json::to_vec(&adapter).unwrap(),
+    )
+    .unwrap();
+    let changed_sha = commit_workflow(root.path(), workflow);
+    let refused = invoke(&changed_sha);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("changed workflow bytes"));
+}
+
 #[cfg(unix)]
 fn fake_act(root: &std::path::Path) -> std::path::PathBuf {
     let path = root.join(".git/act-fake");
