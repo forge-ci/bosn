@@ -1926,3 +1926,43 @@ the lanes themselves used the current source-bound checker and passed. Verificat
 GATE-003 accepts the attestation for the exact tree. PR #483 now carries the
 verified rebased startup head and is mergeable; remote CI is running. No merge
 or Bosn release is claimed. This stale-route follow-up requires its own gate.
+
+
+### Verified locally: normal daemon shutdown during stalled Docker discovery
+
+A normal `Service::serve` daemon with no workflow jobs was tested against a
+synthetic Docker transport that enters the real shared-volume discovery call
+and stalls for 12 seconds. An explicit marker proves the command started before
+the client requests daemon shutdown. The assertion includes kernel runtime
+teardown, rather than only completion of the service future.
+
+The baseline failed: shutdown took **12.001524079 seconds**. CI control commands
+used `capture_async`, whose kernel implementation dispatches bounded capture to
+the runtime blocking lane. Dropping the maintenance future left that blocking
+command alive, delaying runtime teardown. Evidence:
+`retention-maintenance-shutdown-red.log` (isolated Docker).
+
+The correction uses the existing process-session streaming runner with a bounded
+event channel drained concurrently. The session owns and kills the local Docker
+client when its future is dropped, while retaining the existing deadline and
+total output ceiling. The first regression passed with shutdown in
+**113.567175 milliseconds**. The final regression passed in **113.687191 ms**,
+including a check that the captured client PID no longer exists after runtime
+teardown. The complete service suite passed **470 tests** (18 explicit live
+prerequisites ignored), and all-target Clippy passed. An initial broad run found
+a stack overflow from the larger nested session future; boxing that future fixed
+it, with both the discovery regression and the complete suite rerun successfully.
+
+This does not prove that killing a Docker client rolls back a remote create or
+stops a remote exec. Durable helper intents, exact ownership checks and recovery
+still handle uncertain remote effects. The real lost-create-ack recovery test was rerun against the private Docker
+daemon: cancellation returned in **140.777 microseconds**, the exact helper was
+recovered and removed, and the shared cache remained measurable. The whole test
+completed in **1.08 seconds**, compared with the previous 63.29-second test whose
+blocking wrapper slept for 60 seconds. This proves direct helper cancellation
+and recovery plus normal daemon discovery shutdown; normal daemon shutdown
+during a real uncertain create/exec and every other shutdown phase remain
+separate checks. Evidence: `retention-maintenance-shutdown-boxed-checks.log`,
+`retention-maintenance-shutdown-final-checks.log`, and
+`retention-maintenance-shutdown-real-recovery.log`. Publication still requires
+the exact-source local gate.
