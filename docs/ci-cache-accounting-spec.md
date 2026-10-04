@@ -1675,3 +1675,27 @@ zero failed, 15 ignored, 35.70 seconds. Production run deadlines are unchanged.
 This is evidence of load-dependent test observation, not a proof of production
 latency. The exact-source promotion gate still needs a successful replay; its
 Linux lane did not run in either failed attempt.
+
+### Cancellation at the Docker create acknowledgement boundary
+
+A follow-up private-Docker proof cancels the actual maintenance helper future
+after Docker creates its container but before the client returns the immutable
+ID. The durable intent remains Pending without an acknowledged container ID,
+and cancellation releases the backend's active-helper guard. A fresh backend
+recovers the exact helper from its frozen labels/profile, commits Removed,
+confirms the immutable ID absent, and measures the shared cache successfully.
+The first version of this proof passed in 60.21 seconds. Its wrapper deliberately
+withholds the acknowledgement for 60 seconds; that total includes runtime
+shutdown waiting for the outstanding command. It does not establish prompt
+command cancellation or prompt daemon shutdown. The expanded proof separately
+bounds maintenance-future cancellation return to five seconds and checks the
+unacknowledged journal shape and explicit immutable-ID absence. That expanded
+proof passed (one test, 63.29 seconds): maintenance-future cancellation returned
+in 72.197 microseconds. The deliberate client command still delayed fixture
+shutdown, so prompt daemon shutdown during an outstanding Docker command remains
+unverified. Production startup wiring remains open.
+
+Final service all-target Clippy passed (61.42 seconds) after splitting the
+proof's cancellation operation from its recovery fixture. Independent review
+passed for the proof and that extraction. This follow-up is separate from the
+promotion candidate, whose exact-source gate has not passed.
