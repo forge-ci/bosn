@@ -8,58 +8,49 @@ not a claim that it is already implemented. Related issue: #456.
 
 ## Current implementation status (2026-10-04)
 
-Accounting/lifecycle foundation PR #473 merged as `b23398ae`. It adds
-bounded owned-footprint diagnostics, private-storage identity/reconciliation,
-and coordinated cleanup deadlines. Actual private-Docker tests prove shared
-archive hits across jobs and successive fresh engines; they do not prove
-sustained physical-footprint convergence. No new Bosn release is claimed.
+This status is reconciled against main at
+`d24c25d676b94910ece3141788fa340ea33a8b10`. Historical evidence below records
+intermediate states; descriptions of an unmerged candidate there are not
+current rollout status. No new Bosn release is claimed.
 
-The retention candidate is in `../bosn-extern/bosn-retention`. It includes typed
-policy/arguments/import evidence and participating legacy-session leases.
-The execution path now carries a typed legacy/cohort route; production planning
-still explicitly selects legacy, and rejects configured retention.
-Production planning still refuses configured retention: warm migration, old-peer
-exclusion and durable routing are unfinished. A follow-up now wires independent
-maintenance for an already agreed cohort into normal daemon startup; default
-legacy stores are still outside that retention policy.
-Tools/images/actions/tool-install expiry and host owned-image/build-cache
-pressure control remain open; successful private-engine retirement removes
-that engine's nested containers, images and build cache. Historical entries
-below record intermediate states and must not be read as current rollout status.
+| Requirement | Implemented on main | Verification and remaining gap |
+|---|---|---|
+| Warm caches across jobs and fresh engines | Shared machine volume for act archives, runner-image tar, actions, tool installs and repository cache archives; unique tool publication stages and hidden-stage exclusion | Real private-Docker proofs establish later-job and fresh-engine hits. Shared class expiry and sustained physical ceilings remain open. |
+| Machine cache accounting | Allocated and apparent bytes for five classes, bounded per-repository detail, partial/unknown results and independent volume total | Sparse files, malformed samples, failed reader cleanup and actual cache measurement are covered. Samples are non-atomic; nested engine bytes are separate. |
+| Private containers/images/build cache | Exact owned engine/storage journal and retirement, with bounded recovery after failures/restarts | Removing a verified private engine retires its nested Docker storage. This is not host owned-image or shared builder expiry. |
+| Archive retention | Verified act2.7, typed age/byte policy, bounded maintenance reports and journaled finite-lived helpers | Actual private cohort maintenance and warm-cohort reuse pass. Default legacy planning remains outside configured retention. |
+| Idle maintenance | Normal daemon discovers an existing immutable shared policy and runs periodic maintenance without jobs; bounded latest outcome persists for diagnostics | Actual idle daemon and restart proofs pass. Absence never bootstraps defaults; policy bootstrap and production repository enrollment remain open. |
+| Warm migration | Typed legacy/cohort routes, participating lifetime leases, exclusive import, historical publication journal and sampled current inventory | Callable imports preserve warmth and recover historical publication. They do not authorize production enrollment or physical-footprint claims. |
+| Routing admission | Participating legacy wrapper rechecks routing after acquiring its shared migration lease | Real lock race proves published routing refuses a stale legacy plan. Routing publication/selection and exclusion of older nonparticipating writers remain open. |
+| Other shared classes and host pressure | Accounting and warm restore exist; unmanaged census reports host build-cache bytes | Tools, actions, shared image tar and tool-install expiry are unfinished. Host build cache is report-only in unmanaged GC; owned image and scoped builder pressure control are unfinished. |
 
-Act2 v0.2.89-act2.7 is released from
-`1a6782d5bbabb715f425cad5601b1f706fc23fa8` (merged PR #28). Exact-commit
-full CI 37190653388 and release run 37191477610 passed. The Linux x86_64
-archive SHA-256 is
-`61d640112af87278075c70cd67412ec9c44ceffd1e269e88632d50d4a83ebd27`;
+Merged implementation evidence:
+
+- Foundation [PR #473](https://github.com/zackees/bosn/pull/473):
+  `b23398ae`, owned footprint and private-storage reconciliation.
+- Retention/startup [PR #483](https://github.com/zackees/bosn/pull/483):
+  `0f9c2302bd172e5492015c18b196bac6775f6cde`, including the act2.7 pin, tool
+  publication corrections, policy discovery, current inventory and startup
+  maintenance. These changes are on main, rather than only a candidate.
+- Routing admission [PR #485](https://github.com/zackees/bosn/pull/485):
+  `d24c25d676b94910ece3141788fa340ea33a8b10`; required remote checks passed.
+
+Act2 v0.2.89-act2.7 was released from
+`1a6782d5bbabb715f425cad5601b1f706fc23fa8` (merged PR #28). Exact-commit full
+CI 37190653388 and release run 37191477610 passed. The Linux x86_64 archive
+SHA-256 is `61d640112af87278075c70cd67412ec9c44ceffd1e269e88632d50d4a83ebd27`;
 the extracted binary SHA-256 is
-`328147f59cc101aa86cc826ecb5e7b2493f74765d520d4809997b2a9c6ba56bd`.
-Published checksums match, and the isolated binary reports
-`act version 0.2.89-act2.7`. The candidate pin selects these verified bytes.
-Four pin consistency tests and the actual published audit/watch command contract
-passed; strict service all-target Clippy passed (28.59 seconds).
+`328147f59cc101aa86cc826ecb5e7b2493f74765d520d4809997b2a9c6ba56bd`. Published
+checksums and the reported version match the main pin. This release includes
+empty-cutover correction and historical publication receipts; historical receipt
+parsing alone cannot authorize enrollment.
 
-This release includes the act2.6 empty-cutover fix and historical publication
-receipts. Bosn's typed parser checks exact namespace identity, historical and
-current byte ceilings, retained-source warmth, fingerprints and bounded archive
-receipts. Four isolated boundary tests passed; parsing historical evidence
-cannot authorize enrollment. The exclusive import executor preserves partial
-publication on nonzero exits but is not yet invoked by production planning.
-A local registry journal now persists import intent and recovers historical
-publication after restart. It is not machine-wide routing or enrollment state.
-The candidate also executes bounded independent maintenance passes in durable
-finite-lived helpers and consumes typed retention outcomes. Participating cohort
-workflow engines and maintenance helpers now require the same shared policy
-record. The periodic supervisor is callable in the promotion candidate. The
-next follow-up discovers existing shared policy at normal daemon startup and
-starts that supervisor without workflow jobs. Automatic policy bootstrap and
-repository enrollment remain unfinished.
-
-The tool-cache candidate uses unique save stages and skips hidden unfinished
-stages when rehydrating fresh engines. Its actual pinned-engine shell proof
-passed, alongside deterministic concurrency and completed-install tests. These
-changes are not yet shipped on Bosn main; policy activation and storage ceilings
-remain open.
+Pending follow-ups are distinct from main: duplicate helper registration
+idempotence at `9bc21462029a297bb4504eaeaf101d21d76040f2`, and owned local-client
+cancellation at `f8463c2c065595316391922d147184ee274b8705`. Both have focused
+verification and exact-source gates running before publication. The latter
+reduces verified normal daemon discovery shutdown from 12 seconds to 114 ms; it
+does not establish remote Docker rollback. Full requirements remain open.
 
 ## Survey and evidence (2026-10-03)
 
