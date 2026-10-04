@@ -1718,3 +1718,28 @@ Final service all-target Clippy passed (61.42 seconds) after splitting the
 proof's cancellation operation from its recovery fixture. Independent review
 passed for the proof and that extraction. The verified follow-up is now included
 in the next promotion candidate; the exact-source gate has not passed.
+
+### Maintenance evidence in cache accounting (follow-up candidate)
+
+`bosn runners cache` now requests the fixed latest-maintenance row through the
+trusted registry actor's read path, without entering a write transaction. Its
+typed reply distinguishes no recorded pass, unavailable registry evidence and
+a recorded unknown or observed outcome. The CLI prints the last observation's
+Unix timestamp, inventory completeness, command exit code, logical archive
+budget result and reclaimed archive bytes; unknown totals stay unknown. Helper
+recovery and cleanup failures remain separate. Raw helper diagnostics, nonce
+and immutable container ID are omitted from this public summary.
+
+This is the latest evidence in the queried daemon's registry, not a current
+machine-wide inventory, cross-registry aggregate, active-supervisor indicator,
+cumulative reclamation counter or physical disk convergence guarantee. An old
+daemon's reply omitting this optional field still decodes. Default production
+planning still uses warm legacy caches and rejects configured retention; this
+read-only visibility change does not enroll a repository or start maintenance.
+
+Focused private-Docker maintenance tests passed (seven tests, five explicitly
+ignored live prerequisites, 4.43 seconds), including unknown diagnostic
+redaction and partial/protected-over-budget evidence with unknown reclamation
+and failed cleanup. The published typed JSON Schema was regenerated and its
+equality test passed. All-target service Clippy passed (31.05 seconds), and
+independent review passed for the Rust, JSON Schema and documentation changes.
