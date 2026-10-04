@@ -23,6 +23,7 @@ use crate::{RegistryActor, act_engine};
 #[cfg(all(test, unix))]
 mod cache_staging_tests;
 mod cache_usage;
+mod control;
 pub use cache_usage::HelperCleanupRetry;
 #[cfg(all(test, unix))]
 mod cache_usage_transport_tests;
@@ -337,25 +338,6 @@ impl DockerActBackend {
             docker,
             active_helpers: Default::default(),
         }
-    }
-
-    async fn run(
-        &self,
-        args: Vec<String>,
-        deadline: Duration,
-    ) -> Result<bosn_engine::CommandResult, String> {
-        // A blocking capture survives future cancellation and holds runtime
-        // teardown until its deadline. Sessions kill the owned client on drop;
-        // remote Docker effects still require durable ownership reconciliation.
-        let engine = self.docker.with_args(args);
-        let (events, mut receiver) = async_engine::channel(64);
-        let capture = async move {
-            Box::pin(engine.stream(RunOptions::bounded(deadline, CONTROL_OUTPUT), None, &events))
-                .await
-        };
-        let drain = async { while receiver.recv().await.is_some() {} };
-        let (result, ()) = async_engine::join(capture, drain).await;
-        result.map_err(|e| e.to_string())
     }
 
     async fn checked(

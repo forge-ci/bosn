@@ -1966,3 +1966,33 @@ separate checks. Evidence: `retention-maintenance-shutdown-boxed-checks.log`,
 `retention-maintenance-shutdown-final-checks.log`, and
 `retention-maintenance-shutdown-real-recovery.log`. Publication still requires
 the exact-source local gate.
+
+
+### Cache report commands share cancellation-safe bounded controls
+
+A follow-up survey found four report-producing cache operations still bypassed
+the normal CI control runner: cohort maintenance, current inventory, import and
+publication-receipt recovery. Each used kernel blocking capture directly. Thus
+the discovery cancellation correction alone did not establish cancellation of
+a maintenance report command.
+
+A regression waits for the actual `prune-cohort` Docker client invocation to
+enter a 12-second stall, cancels its future, and includes runtime teardown in
+the latency assertion. Baseline RED was **11.999834665 seconds**. The correction
+uses one common bounded process-session control runner for all four calls,
+retaining each original deadline (30 seconds, or 90 seconds for import), its
+**64 KiB** total output ceiling, and typed nonzero/partial stdout handling.
+Ordinary controls retain their separate 1 MiB ceiling. The runner is extracted
+by responsibility from the nearly 1,000-line engine module.
+
+Focused GREEN was **593.295 microseconds**, including runtime teardown and a
+check that the exact local client PID was absent. The complete service suite passed **471 tests** (18 explicit live prerequisites
+ignored; 87.42 seconds) against the isolated private Docker daemon. The actual
+import/current-inventory/historical-receipt proof passed (11.11 seconds), and
+maintenance contention/death-release proof passed (9.01 seconds). All-target Clippy passed (47.76 seconds). The slice is independently reviewed;
+its final integrated tree still requires an exact-source gate before publication. Local client cancellation
+does not establish remote command termination or undo a published import;
+durable journals and ownership-verified recovery remain required. Production
+enrollment and shared class/image/build-cache expiry remain unfinished.
+Evidence: `retention-cache-command-cancellation-red.log` and
+`retention-cache-command-cancellation-green.log`.
