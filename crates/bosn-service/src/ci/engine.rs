@@ -344,11 +344,18 @@ impl DockerActBackend {
         args: Vec<String>,
         deadline: Duration,
     ) -> Result<bosn_engine::CommandResult, String> {
-        self.docker
-            .with_args(args)
-            .capture_async(RunOptions::bounded(deadline, CONTROL_OUTPUT))
-            .await
-            .map_err(|e| e.to_string())
+        // A blocking capture survives future cancellation and holds runtime
+        // teardown until its deadline. Sessions kill the owned client on drop;
+        // remote Docker effects still require durable ownership reconciliation.
+        let engine = self.docker.with_args(args);
+        let (events, mut receiver) = async_engine::channel(64);
+        let capture = async move {
+            Box::pin(engine.stream(RunOptions::bounded(deadline, CONTROL_OUTPUT), None, &events))
+                .await
+        };
+        let drain = async { while receiver.recv().await.is_some() {} };
+        let (result, ()) = async_engine::join(capture, drain).await;
+        result.map_err(|e| e.to_string())
     }
 
     async fn checked(
