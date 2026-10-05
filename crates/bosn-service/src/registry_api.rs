@@ -1,6 +1,7 @@
 //! Typed async handles onto the registry actor.
 
 use super::*;
+use bosn_registry::IdleGate;
 
 impl RegistryActor {
     pub(crate) async fn put_manifest_volume_intents(
@@ -144,6 +145,7 @@ impl RegistryActor {
         workspace: String,
         after: u64,
         limit: u32,
+        gate: IdleGate,
     ) -> Result<SetupGcPreviewPage, Error> {
         validate_registry_page(after, limit)?;
         let (reply, wait) = async_engine::oneshot_channel();
@@ -152,6 +154,7 @@ impl RegistryActor {
                 workspace,
                 after,
                 limit,
+                gate,
                 reply,
             })
             .await
@@ -261,6 +264,7 @@ impl RegistryActor {
         id: String,
         name: String,
         generation: String,
+        gate: IdleGate,
     ) -> Result<Option<bosn_registry::SetupGcCandidate>, Error> {
         let (reply, wait) = async_engine::oneshot_channel();
         self.sender
@@ -269,6 +273,7 @@ impl RegistryActor {
                 id,
                 name,
                 generation,
+                gate,
                 reply,
             })
             .await
@@ -366,6 +371,7 @@ impl RegistryActor {
         name: String,
         generation: String,
         missing: bool,
+        gate: IdleGate,
     ) -> Result<bool, Error> {
         let (reply, wait) = async_engine::oneshot_channel();
         self.sender
@@ -375,6 +381,7 @@ impl RegistryActor {
                 name,
                 generation,
                 missing,
+                gate,
                 reply,
             })
             .await
@@ -387,6 +394,7 @@ impl RegistryActor {
         id: String,
         name: String,
         generation: String,
+        gate: IdleGate,
     ) -> Result<bool, Error> {
         let (reply, wait) = async_engine::oneshot_channel();
         self.sender
@@ -395,6 +403,7 @@ impl RegistryActor {
                 id,
                 name,
                 generation,
+                gate,
                 reply,
             })
             .await
@@ -556,6 +565,7 @@ pub(crate) enum DbCommand {
         workspace: String,
         after: u64,
         limit: u32,
+        gate: IdleGate,
         reply: async_engine::OneshotSender<Result<SetupGcPreviewPage, Error>>,
     },
     ManifestVolumeGcPreview {
@@ -596,6 +606,7 @@ pub(crate) enum DbCommand {
         id: String,
         name: String,
         generation: String,
+        gate: IdleGate,
         reply: async_engine::OneshotSender<Result<Option<bosn_registry::SetupGcCandidate>, Error>>,
     },
     FinalizeSetupGc {
@@ -604,6 +615,7 @@ pub(crate) enum DbCommand {
         name: String,
         generation: String,
         missing: bool,
+        gate: IdleGate,
         reply: async_engine::OneshotSender<Result<bool, Error>>,
     },
     ManifestVolumeGcCandidate {
@@ -645,6 +657,7 @@ pub(crate) enum DbCommand {
         id: String,
         name: String,
         generation: String,
+        gate: IdleGate,
         reply: async_engine::OneshotSender<Result<bool, Error>>,
     },
     CompleteSetupWorkspace {

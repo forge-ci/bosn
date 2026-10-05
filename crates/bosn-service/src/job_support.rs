@@ -1,6 +1,7 @@
 //! Session recorders and request digests used by the job actor.
 
 use super::*;
+use bosn_registry::IdleGate;
 
 #[derive(Clone)]
 pub(crate) struct ActorSetupAppTaskSessionRecorder {
@@ -49,7 +50,20 @@ impl ManifestAppTaskSessionRecorder for ActorManifestAppTaskSessionRecorder {
         stack: &'a str,
     ) -> Pin<Box<dyn Future<Output = Vec<String>> + Send + 'a>> {
         Box::pin(async move {
-            match stop_retired_stack_containers(&self.actor, workspace, stack).await {
+            match stop_retired_stack_containers(
+                &DockerEngine::docker(),
+                &self.actor,
+                workspace,
+                stack,
+                // This path stops the immediately superseded generation of a
+                // manifest app whose replacement is already running. That is a
+                // rollover, not idle reclamation, so the idle gate does not
+                // apply: a superseded volume-backed container holding a live
+                // daemon must be stopped now, not after a grace period.
+                IdleGate::disabled(),
+            )
+            .await
+            {
                 Ok(stops) => stops
                     .stopped
                     .iter()

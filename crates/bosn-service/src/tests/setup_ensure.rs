@@ -1,6 +1,7 @@
 //! Setup ensure jobs: coalescing, ownership checks, persistence across restarts.
 
 use super::*;
+use bosn_registry::IdleGate;
 
 #[test]
 fn setup_ensure_job_is_prompt_coalesced_bounded_and_cancellable_without_docker() {
@@ -602,6 +603,7 @@ fn retired_stop_registry_confirmation_preserves_candidate_and_rejects_stale_stat
             "setup-container:old",
             "bosn-setup-old",
             "sha256:old",
+            IdleGate::disabled(),
         )
         .unwrap()
         .expect("retired candidate");
@@ -613,6 +615,7 @@ fn retired_stop_registry_confirmation_preserves_candidate_and_rejects_stale_stat
             &candidate.name,
             &candidate.generation,
             3.0,
+            IdleGate::disabled(),
         )
         .unwrap()
     );
@@ -624,6 +627,7 @@ fn retired_stop_registry_confirmation_preserves_candidate_and_rejects_stale_stat
                 &candidate.id,
                 &candidate.name,
                 &candidate.generation,
+                IdleGate::disabled(),
             )
             .unwrap()
             .is_some()
@@ -639,6 +643,7 @@ fn retired_stop_registry_confirmation_preserves_candidate_and_rejects_stale_stat
             &candidate.name,
             &candidate.generation,
             4.0,
+            IdleGate::disabled(),
         )
         .unwrap()
     );

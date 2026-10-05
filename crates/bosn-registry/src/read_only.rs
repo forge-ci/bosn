@@ -32,8 +32,9 @@ impl ReadOnlyRegistry {
         workspace: &str,
         offset: usize,
         limit: usize,
+        gate: IdleGate,
     ) -> Result<SetupGcPreview, Error> {
-        setup_gc_preview(&self.connection, workspace, offset, limit)
+        setup_gc_preview(&self.connection, workspace, offset, limit, gate)
     }
     pub fn manifest_volume_gc_preview(
         &self,

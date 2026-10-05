@@ -65,6 +65,7 @@ pub mod docker_api;
 pub mod docker_proxy;
 mod executors;
 mod gc_apply;
+pub mod gc_policy;
 pub mod github_proxy;
 mod job_api;
 mod job_loop;

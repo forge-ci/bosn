@@ -1,9 +1,33 @@
 //! Applying token-bound GC, release, repair and stop decisions after ownership rechecks.
 
 use super::*;
+use bosn_registry::IdleGate;
 
 pub(crate) const SETUP_GC_ENGINE_DEADLINE: Duration = Duration::from_secs(5);
 pub(crate) const SETUP_GC_ENGINE_OUTPUT: usize = 16 * 1024;
+
+/// The one stop shape for a retired candidate: the `container stop --time`
+/// grace in seconds, and the absolute deadline that contains it.
+///
+/// A macOS guest contains a live VM disk. Its typed create shape installs a
+/// 120-second stop timeout so QEMU can flush; preserving that timeout here
+/// prevents an explicit retired-stop operation from silently degrading into
+/// the normal short-lived setup-app policy. Every stop path selects through
+/// this function so a new caller cannot inherit the short deadline by
+/// omission -- for a guest that would truncate a live flush, which is a
+/// correctness failure and not a latency tradeoff.
+#[cfg(test)]
+pub(crate) fn stop_shape_for_test(id: &str) -> (&'static str, Duration) {
+    stop_shape(id)
+}
+
+fn stop_shape(id: &str) -> (&'static str, Duration) {
+    if id.starts_with("manifest-guest:") {
+        ("120", Duration::from_secs(150))
+    } else {
+        ("1", SETUP_GC_ENGINE_DEADLINE)
+    }
+}
 
 /// Inspect exactly one known candidate. The format is deliberately fixed and
 /// returns only the three labels Bosn needs to prove its own ownership.
@@ -49,60 +73,101 @@ pub(crate) async fn inspect_setup_gc_container(
     Ok(Some(running))
 }
 
+/// Drop the registry row for a container Docker no longer has.
+///
+/// This is the single reconciled-missing exit, shared by all three places the
+/// apply path can discover an absent container: before the stop, after the
+/// stop, and immediately before the remove. It is not a failure -- Docker
+/// legitimately lost the container outside Bosn -- but it is never a silent
+/// success either, because finalizing re-runs the same candidate predicate and
+/// refuses if the record stopped being eligible meanwhile.
+async fn reconcile_missing(
+    actor: &RegistryActor,
+    candidate: &bosn_registry::SetupGcCandidate,
+    workspace: String,
+    gate: IdleGate,
+) -> Result<SetupGcApplyResult, Error> {
+    let reconciled = actor
+        .finalize_setup_gc(
+            workspace,
+            candidate.id.clone(),
+            candidate.name.clone(),
+            candidate.generation.clone(),
+            true,
+            gate,
+        )
+        .await?;
+    reconciled
+        .then_some(SetupGcApplyResult {
+            removed: false,
+            reconciled_missing: true,
+        })
+        .ok_or(Error::Protocol("setup gc preview became stale"))
+}
+
+/// Remove one token-bound retired candidate.
+///
+/// A retired candidate that is still running is **stopped and then removed**,
+/// not refused. Retirement in this product is a registry transition that
+/// deliberately does not mutate Docker, so "retired" and "still running" are
+/// the normal state of a superseded sandbox; refusing to remove one left every
+/// superseded mount shape alive for the life of the machine. The token is still
+/// minted by a read-only preview and still requires explicit confirmation, and
+/// ownership is still re-inspected against Docker on both sides of the stop.
 pub(crate) async fn apply_setup_gc_candidate(
+    engine: &DockerEngine,
     actor: &RegistryActor,
     workspace: String,
     token: String,
+    gate: IdleGate,
 ) -> Result<SetupGcApplyResult, Error> {
     let (id, name, generation) = parse_setup_gc_token(&token)?;
     let candidate = actor
-        .setup_gc_candidate(workspace.clone(), id, name, generation)
+        .setup_gc_candidate(workspace.clone(), id, name, generation, gate)
         .await?
         .ok_or(Error::Protocol("setup gc preview is stale or protected"))?;
-    let engine = DockerEngine::docker();
-    let first = inspect_setup_gc_container(&engine, &candidate).await?;
+    let first = inspect_setup_gc_container(engine, &candidate).await?;
     if first.is_none() {
-        let reconciled = actor
-            .finalize_setup_gc(
-                workspace,
-                candidate.id,
-                candidate.name,
-                candidate.generation,
-                true,
-            )
-            .await?;
-        return reconciled
-            .then_some(SetupGcApplyResult {
-                removed: false,
-                reconciled_missing: true,
-            })
-            .ok_or(Error::Protocol("setup gc preview became stale"));
+        return reconcile_missing(actor, &candidate, workspace, gate).await;
     }
     if first != Some(false) {
-        return Err(Error::Protocol("setup gc candidate is still running"));
+        // A retired candidate is often still running -- that is what retirement
+        // means here, because the ensure path retires ownership in the
+        // registry without mutating Docker. Removing it therefore means stop
+        // then remove, not "refuse". The stop reuses the same shape as the
+        // explicit retired-stop path, so a guest keeps its long QEMU flush
+        // deadline, and the registry row is not finalized here: stopping is an
+        // implementation detail of this removal, and the single
+        // `setup.gc.removed` event below is the record.
+        let (stop_seconds, stop_deadline) = stop_shape(&candidate.id);
+        let stopped = engine
+            .with_args(["container", "stop", "--time", stop_seconds, &candidate.name])
+            .capture_async(RunOptions::bounded(stop_deadline, SETUP_GC_ENGINE_OUTPUT))
+            .await
+            .map_err(|_| Error::Protocol("setup gc container stop failed"))?;
+        if !stopped.ok() {
+            return Err(Error::Protocol("setup gc container stop failed"));
+        }
+        // Prove the stop before anything else. A container that vanished under
+        // the stop is the reconciled-missing outcome, not a failure.
+        match inspect_setup_gc_container(engine, &candidate).await? {
+            None => return reconcile_missing(actor, &candidate, workspace, gate).await,
+            Some(true) => {
+                return Err(Error::Protocol("setup gc stop did not stop candidate"));
+            }
+            Some(false) => {}
+        }
     }
     // A second ownership inspection closes the only practical inspect/remove
-    // interval without ever using a name glob or Docker selector.
-    let second = inspect_setup_gc_container(&engine, &candidate).await?;
+    // interval without ever using a name glob or Docker selector. It also
+    // catches a container that was restarted between the stop and here, which
+    // must never be removed without a fresh stop.
+    let second = inspect_setup_gc_container(engine, &candidate).await?;
     if second.is_none() {
-        let reconciled = actor
-            .finalize_setup_gc(
-                workspace,
-                candidate.id,
-                candidate.name,
-                candidate.generation,
-                true,
-            )
-            .await?;
-        return reconciled
-            .then_some(SetupGcApplyResult {
-                removed: false,
-                reconciled_missing: true,
-            })
-            .ok_or(Error::Protocol("setup gc preview became stale"));
+        return reconcile_missing(actor, &candidate, workspace, gate).await;
     }
     if second != Some(false) {
-        return Err(Error::Protocol("setup gc candidate is still running"));
+        return Err(Error::Protocol("setup gc candidate restarted during apply"));
     }
     let removed = engine
         .with_args(["container", "rm", &candidate.name])
@@ -122,6 +187,7 @@ pub(crate) async fn apply_setup_gc_candidate(
             candidate.name,
             candidate.generation,
             false,
+            gate,
         )
         .await?;
     finalized
@@ -467,12 +533,14 @@ pub(crate) async fn repair_missing_setup_reconcile_candidate(
 /// subsequent fixed inspection proves it transitioned to stopped before the
 /// actor records the event. The registry record is intentionally retained.
 pub(crate) async fn stop_setup_retired_candidate(
+    engine: &DockerEngine,
     actor: &RegistryActor,
     workspace: String,
     token: String,
+    gate: IdleGate,
 ) -> Result<SetupRetiredStopResult, Error> {
     let (id, name, generation) = parse_setup_gc_token(&token)?;
-    stop_retired_container(actor, workspace, id, name, generation)
+    stop_retired_container(engine, actor, workspace, id, name, generation, gate)
         .await?
         .ok_or(Error::Protocol("setup retired stop candidate is absent"))
 }
@@ -493,16 +561,23 @@ pub(crate) struct RetiredStackStops {
 /// an execution session or lease still protects a container, and its last
 /// task stops it on finishing.
 pub(crate) async fn stop_retired_stack_containers(
+    engine: &DockerEngine,
     actor: &RegistryActor,
     workspace: &str,
     stack: &str,
+    gate: IdleGate,
 ) -> Result<RetiredStackStops, Error> {
     let prefix = setup_container_resource_id("manifest-container", stack, "");
     let mut retired = Vec::new();
     let mut after = 0;
     loop {
         let page = actor
-            .setup_gc_preview(workspace.to_owned(), after, MAX_REGISTRY_DIAGNOSTIC_PAGE)
+            .setup_gc_preview(
+                workspace.to_owned(),
+                after,
+                MAX_REGISTRY_DIAGNOSTIC_PAGE,
+                gate,
+            )
             .await?;
         retired.extend(
             page.candidates
@@ -518,11 +593,13 @@ pub(crate) async fn stop_retired_stack_containers(
     for candidate in retired {
         let name = candidate.name.clone();
         match stop_retired_container(
+            engine,
             actor,
             workspace.to_owned(),
             candidate.id,
             candidate.name,
             candidate.generation,
+            gate,
         )
         .await
         {
@@ -539,20 +616,21 @@ pub(crate) async fn stop_retired_stack_containers(
 /// it; `None` when Docker no longer has it. The registry record is retained
 /// for GC.
 async fn stop_retired_container(
+    engine: &DockerEngine,
     actor: &RegistryActor,
     workspace: String,
     id: String,
     name: String,
     generation: String,
+    gate: IdleGate,
 ) -> Result<Option<SetupRetiredStopResult>, Error> {
     let candidate = actor
-        .setup_gc_candidate(workspace.clone(), id, name, generation)
+        .setup_gc_candidate(workspace.clone(), id, name, generation, gate)
         .await?
         .ok_or(Error::Protocol(
             "setup retired stop preview is stale or protected",
         ))?;
-    let engine = DockerEngine::docker();
-    match inspect_setup_gc_container(&engine, &candidate).await? {
+    match inspect_setup_gc_container(engine, &candidate).await? {
         None => return Ok(None),
         Some(false) => {
             // Already stopped is idempotent. Do not add duplicate events and
@@ -568,18 +646,14 @@ async fn stop_retired_container(
     // permitted engine mutation. The short grace is product-fixed and stays
     // inside the absolute engine deadline; no caller-controlled argv or
     // timeout reaches this boundary.
-    if inspect_setup_gc_container(&engine, &candidate).await? != Some(true) {
+    if inspect_setup_gc_container(engine, &candidate).await? != Some(true) {
         return Err(Error::Protocol("setup retired stop candidate changed"));
     }
     // A macOS guest contains a live VM disk. Its typed create shape installs
     // a 120-second stop timeout so QEMU can flush; preserving that timeout
     // here prevents the explicit retired-stop operation from silently
     // degrading into the normal short-lived setup-app policy.
-    let (stop_seconds, stop_deadline) = if candidate.id.starts_with("manifest-guest:") {
-        ("120", Duration::from_secs(150))
-    } else {
-        ("1", SETUP_GC_ENGINE_DEADLINE)
-    };
+    let (stop_seconds, stop_deadline) = stop_shape(&candidate.id);
     let stopped = engine
         .with_args(["container", "stop", "--time", stop_seconds, &candidate.name])
         .capture_async(RunOptions::bounded(stop_deadline, SETUP_GC_ENGINE_OUTPUT))
@@ -588,7 +662,7 @@ async fn stop_retired_container(
     if !stopped.ok() {
         return Err(Error::Protocol("setup retired stop failed"));
     }
-    if inspect_setup_gc_container(&engine, &candidate).await? != Some(false) {
+    if inspect_setup_gc_container(engine, &candidate).await? != Some(false) {
         return Err(Error::Protocol("setup retired stop did not stop candidate"));
     }
     let recorded = actor
@@ -597,6 +671,7 @@ async fn stop_retired_container(
             candidate.id,
             candidate.name,
             candidate.generation,
+            gate,
         )
         .await?;
     if !recorded {

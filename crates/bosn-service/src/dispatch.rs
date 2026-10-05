@@ -46,6 +46,10 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
         release_version,
         ci,
     } = context;
+    // One resolution per connection, shared by every GC verb it may invoke.
+    // Resolving once is what keeps a preview and the apply it authorizes on
+    // the same cutoff for the lifetime of that decision.
+    let gate = gc_policy::resolve_gate();
     if !peer_is_authorized(&s.peer_identity()?.user_id, &ipc::current_user_id()?) {
         return Err(Error::Unauthorized);
     }
@@ -518,7 +522,7 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
             }
             14 => match validate_setup_gc_preview_request_wire(&r) {
                 Ok(()) => match actor
-                    .setup_gc_preview(r.workspace, r.diagnostic_after, r.diagnostic_limit)
+                    .setup_gc_preview(r.workspace, r.diagnostic_after, r.diagnostic_limit, gate)
                     .await
                 {
                     Ok(page) => ReplyWire {
@@ -548,8 +552,14 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
                 },
             },
             15 => match validate_setup_gc_apply_request_wire(&r) {
-                Ok(()) => match apply_setup_gc_candidate(&actor, r.workspace, r.gc_candidate_token)
-                    .await
+                Ok(()) => match apply_setup_gc_candidate(
+                    &DockerEngine::docker(),
+                    &actor,
+                    r.workspace,
+                    r.gc_candidate_token,
+                    gate,
+                )
+                .await
                 {
                     Ok(result) => ReplyWire {
                         code: 120,
@@ -589,8 +599,14 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
             },
             18 => match validate_setup_retired_stop_request_wire(&r) {
                 Ok(()) => {
-                    match stop_setup_retired_candidate(&actor, r.workspace, r.gc_candidate_token)
-                        .await
+                    match stop_setup_retired_candidate(
+                        &DockerEngine::docker(),
+                        &actor,
+                        r.workspace,
+                        r.gc_candidate_token,
+                        gate,
+                    )
+                    .await
                     {
                         Ok(result) => ReplyWire {
                             code: 150,

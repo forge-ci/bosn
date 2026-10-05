@@ -123,13 +123,14 @@ pub(crate) async fn registry_actor(
                 workspace,
                 after,
                 limit,
+                gate,
                 reply,
             } => {
                 let worker = async_engine::launch_blocking(move || {
                     let result = usize::try_from(after)
                         .map_err(|_| bosn_registry::Error::BadRow("page offset"))
                         .and_then(|after| {
-                            registry.setup_gc_preview(&workspace, after, limit as usize)
+                            registry.setup_gc_preview(&workspace, after, limit as usize, gate)
                         })
                         .map(setup_gc_preview_diagnostic);
                     (registry, result)
@@ -344,10 +345,12 @@ pub(crate) async fn registry_actor(
                 id,
                 name,
                 generation,
+                gate,
                 reply,
             } => {
                 let worker = async_engine::launch_blocking(move || {
-                    let result = registry.setup_gc_candidate(&workspace, &id, &name, &generation);
+                    let result =
+                        registry.setup_gc_candidate(&workspace, &id, &name, &generation, gate);
                     (registry, result)
                 });
                 match worker.await {
@@ -412,6 +415,7 @@ pub(crate) async fn registry_actor(
                 }
             }
             DbCommand::FinalizeSetupGc {
+                gate,
                 workspace,
                 id,
                 name,
@@ -438,6 +442,7 @@ pub(crate) async fn registry_actor(
                             &generation,
                             now,
                             kind,
+                            gate,
                         )?;
                         // Dropping an uncommitted immediate transaction rolls it
                         // back; no stale-preview event is persisted.
@@ -550,6 +555,7 @@ pub(crate) async fn registry_actor(
                 }
             }
             DbCommand::ConfirmSetupRetiredStopped {
+                gate,
                 workspace,
                 id,
                 name,
@@ -569,6 +575,7 @@ pub(crate) async fn registry_actor(
                             &name,
                             &generation,
                             now,
+                            gate,
                         )?;
                         if recorded {
                             transaction.commit()?;

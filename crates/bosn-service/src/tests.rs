@@ -182,6 +182,7 @@ pub(crate) mod act_live_probe;
 mod cache_maintenance;
 mod daemon;
 mod daemon_jobs;
+mod gc_apply_strategy;
 mod guest;
 mod manifest_ensure;
 mod manifest_plan;

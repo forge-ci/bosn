@@ -281,7 +281,9 @@ fn setup_gc_preview_only_returns_unambiguously_retired_managed_containers() {
     })
     .unwrap();
     tx.commit().unwrap();
-    let preview = registry.setup_gc_preview("/work", 0, 1).unwrap();
+    let preview = registry
+        .setup_gc_preview("/work", 0, 1, bosn_registry::IdleGate::disabled())
+        .unwrap();
     assert_eq!(preview.candidates.items.len(), 1);
     assert_eq!(preview.candidates.items[0].id, "setup-container:eligible");
     assert_eq!(preview.counts.protected_not_retired, 1);
@@ -661,7 +663,9 @@ fn manifest_generation_rollover_is_workspace_stack_scoped_and_keeps_sessions_pro
     // A rollover is registry-only. The uncertain task session survives and
     // keeps the retired generation out of conservative GC until cleared.
     assert_eq!(registry.status().unwrap().sessions, 2);
-    let protected = registry.setup_gc_preview(workspace_a, 0, 16).unwrap();
+    let protected = registry
+        .setup_gc_preview(workspace_a, 0, 16, bosn_registry::IdleGate::disabled())
+        .unwrap();
     assert!(protected.candidates.items.is_empty());
     assert_eq!(protected.counts.protected_session, 2);
 }
@@ -772,7 +776,7 @@ fn setup_done_is_workspace_isolated_idempotent_and_preserves_shared_resources() 
     // candidate collectible merely by setting a use to done.
     assert!(
         registry
-            .setup_gc_preview("/canonical/a", 0, 10)
+            .setup_gc_preview("/canonical/a", 0, 10, bosn_registry::IdleGate::disabled())
             .unwrap()
             .candidates
             .items

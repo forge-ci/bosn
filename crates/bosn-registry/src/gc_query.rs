@@ -2,11 +2,69 @@
 
 use super::*;
 
+/// The default idle age past which a retired managed container becomes a GC
+/// candidate.
+///
+/// One week is chosen against the cost of being wrong in each direction. A
+/// `bosn-setup-v2-<digest>` sandbox rebuilds from a warm image in seconds, so
+/// keeping one longer has almost no value; and because a mount-shape change
+/// mints a *new* container rather than reusing one, a longer TTL multiplies the
+/// steady-state count by however many shapes a workspace churns through. Seven
+/// days still spans a work week, so a sandbox in active use is never at risk.
+///
+/// `SetupGcPreview::idle_ttl_seconds` of `None` disables the age gate entirely,
+/// which reproduces the previous "any retired candidate is collectable"
+/// behaviour for an operator who wants it.
+pub const DEFAULT_IDLE_TTL_SECONDS: f64 = 7.0 * 24.0 * 60.0 * 60.0;
+
+/// Seconds since the Unix epoch, the clock every registry timestamp uses.
+fn now_epoch() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64())
+}
+
+/// The idle-retention gate a GC query applies.
+///
+/// A distinct type rather than a bare `Option<f64>` so that "no age gate" and
+/// "an age gate of some duration" cannot be confused at a call site, and so the
+/// gate is visibly one decision travelling through preview, revalidation, and
+/// finalization rather than three independently-chosen numbers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IdleGate(Option<f64>);
+
+impl IdleGate {
+    /// No age gate: every retired, owned, unambiguous candidate is collectable.
+    #[must_use]
+    pub const fn disabled() -> Self {
+        Self(None)
+    }
+
+    /// Retain a candidate until it has been idle this long.
+    #[must_use]
+    pub const fn after(seconds: f64) -> Self {
+        Self(Some(seconds))
+    }
+
+    /// The inclusive `last_used` cutoff this gate admits. `None` when disabled.
+    #[must_use]
+    pub fn cutoff(self) -> Option<f64> {
+        self.0.map(|ttl| now_epoch() - ttl)
+    }
+
+    /// Whether this gate applies an age limit at all.
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        self.0.is_some()
+    }
+}
+
 pub(crate) fn setup_gc_preview(
     connection: &Connection,
     workspace: &str,
     offset: usize,
     limit: usize,
+    gate: IdleGate,
 ) -> Result<SetupGcPreview, Error> {
     // A managed Bosn app container has both a product-owned logical namespace
     // and the engine-name convention written by the typed setup/manifest
@@ -15,7 +73,18 @@ pub(crate) fn setup_gc_preview(
     // active/done/adopted use, foreign scope, lease, or session protects the
     // record. Manifest containers deliberately use a separate namespace, so
     // this remains an explicit finite set rather than a generic GC selector.
-    let candidate_sql = "SELECT r.id,r.name,r.generation FROM resources AS r \
+    //
+    // The idle gate is the one predicate with a *value* rather than a
+    // constant, so it is rendered in rather than hardcoded. Every other
+    // conjunct stays a literal, which keeps the ownership proof identical
+    // across the two places it is written.
+    let idle_sql = if gate.is_enabled() {
+        " AND r.last_used <= ?"
+    } else {
+        ""
+    };
+    let candidate_sql = format!(
+        "SELECT r.id,r.name,r.generation FROM resources AS r \
         WHERE r.kind='container' AND r.workspace=? \
           AND r.state='retired' AND r.scope='machine' \
           AND ((r.stack='setup' AND r.id GLOB 'setup-container:*') \
@@ -27,19 +96,28 @@ pub(crate) fn setup_gc_preview(
              AND (u.workspace<>? OR u.stack<>r.stack OR u.state<>'retired')) \
           AND NOT EXISTS (SELECT 1 FROM leases AS l WHERE l.resource_id=r.id) \
           AND NOT EXISTS (SELECT 1 FROM execution_sessions AS s \
-             WHERE s.container_id=r.id OR s.container_id=r.name) \
-        ORDER BY r.id LIMIT ? OFFSET ?";
+             WHERE s.container_id=r.id OR s.container_id=r.name){idle_sql} \
+        ORDER BY r.id LIMIT ? OFFSET ?"
+    );
     let limit = limit.clamp(1, MAX_PAGE_SIZE);
     let query_limit = limit.checked_add(1).ok_or(Error::BadRow("page limit"))?;
+    let mut binds = vec![
+        Value::Text(workspace.into()),
+        Value::Text(workspace.into()),
+        Value::Text(workspace.into()),
+    ];
+    if let Some(cutoff) = gate.cutoff() {
+        binds.push(Value::Real(cutoff));
+    }
+    binds.push(Value::Integer(
+        i64::try_from(query_limit).map_err(|_| Error::BadRow("page limit"))?,
+    ));
+    binds.push(Value::Integer(
+        i64::try_from(offset).map_err(|_| Error::BadRow("page offset"))?,
+    ));
     let rows = connection.query(
-        candidate_sql,
-        &[
-            Value::Text(workspace.into()),
-            Value::Text(workspace.into()),
-            Value::Text(workspace.into()),
-            Value::Integer(i64::try_from(query_limit).map_err(|_| Error::BadRow("page limit"))?),
-            Value::Integer(i64::try_from(offset).map_err(|_| Error::BadRow("page offset"))?),
-        ],
+        &candidate_sql,
+        &binds,
         QueryLimits {
             max_rows: query_limit,
             max_bytes: 1_048_576,
@@ -66,13 +144,15 @@ pub(crate) fn setup_gc_preview(
             })
             .transpose()?,
     };
-    let count = |predicate: &str| -> Result<u64, Error> {
+    let count = |predicate: &str, binds: &[Value]| -> Result<u64, Error> {
         let sql = format!(
             "SELECT COUNT(*) FROM resources AS r WHERE r.kind='container' AND r.workspace=? AND {predicate}"
         );
+        let mut all = vec![Value::Text(workspace.into())];
+        all.extend_from_slice(binds);
         let row = connection.query(
             &sql,
-            &[Value::Text(workspace.into())],
+            &all,
             QueryLimits {
                 max_rows: 1,
                 max_bytes: 1024,
@@ -85,20 +165,46 @@ pub(crate) fn setup_gc_preview(
     };
     let managed = "r.scope='machine' AND r.name GLOB 'bosn-setup-*' AND \
         ((r.stack='setup' AND r.id GLOB 'setup-container:*') OR r.id GLOB 'manifest-container:*' OR r.id GLOB 'manifest-guest:*')";
-    let counts = SetupGcPreviewCounts {
-        protected_not_retired: count(&format!("{managed} AND r.state<>'retired'"))?,
-        protected_ambiguous_use: count(&format!(
-            "{managed} AND r.state='retired' AND (NOT EXISTS (SELECT 1 FROM resource_uses AS u WHERE u.resource_id=r.id AND u.workspace=r.workspace AND u.stack=r.stack AND u.state='retired') OR EXISTS (SELECT 1 FROM resource_uses AS u WHERE u.resource_id=r.id AND (u.workspace<>r.workspace OR u.stack<>r.stack OR u.state<>'retired')) )"
-        ))?,
-        protected_lease: count(&format!(
-            "{managed} AND r.state='retired' AND EXISTS (SELECT 1 FROM leases AS l WHERE l.resource_id=r.id)"
-        ))?,
-        protected_session: count(&format!(
-            "{managed} AND r.state='retired' AND EXISTS (SELECT 1 FROM execution_sessions AS s WHERE s.container_id=r.id OR s.container_id=r.name)"
-        ))?,
-        excluded_unmanaged: count(&format!("NOT ({managed})"))?,
+    // `protected_idle` exists so a preview can distinguish "nothing to collect"
+    // from "everything is still inside its idle grace period". Without it, the
+    // age gate silently shrinks the candidate list as the TTL widens, and on a
+    // mount-churn machine -- the exact failure this gate exists to bound --
+    // those two states look identical. Reported only while the gate is active.
+    let protected_idle = match gate.cutoff() {
+        Some(cutoff) => count(
+            &format!("{managed} AND r.state='retired' AND r.last_used > ?"),
+            &[Value::Real(cutoff)],
+        )?,
+        None => 0,
     };
-    Ok(SetupGcPreview { candidates, counts })
+    let counts = SetupGcPreviewCounts {
+        protected_not_retired: count(&format!("{managed} AND r.state<>'retired'"), &[])?,
+        protected_ambiguous_use: count(
+            &format!(
+                "{managed} AND r.state='retired' AND (NOT EXISTS (SELECT 1 FROM resource_uses AS u WHERE u.resource_id=r.id AND u.workspace=r.workspace AND u.stack=r.stack AND u.state='retired') OR EXISTS (SELECT 1 FROM resource_uses AS u WHERE u.resource_id=r.id AND (u.workspace<>r.workspace OR u.stack<>r.stack OR u.state<>'retired')) )"
+            ),
+            &[],
+        )?,
+        protected_lease: count(
+            &format!(
+                "{managed} AND r.state='retired' AND EXISTS (SELECT 1 FROM leases AS l WHERE l.resource_id=r.id)"
+            ),
+            &[],
+        )?,
+        protected_session: count(
+            &format!(
+                "{managed} AND r.state='retired' AND EXISTS (SELECT 1 FROM execution_sessions AS s WHERE s.container_id=r.id OR s.container_id=r.name)"
+            ),
+            &[],
+        )?,
+        protected_idle,
+        excluded_unmanaged: count(&format!("NOT ({managed})"), &[])?,
+    };
+    Ok(SetupGcPreview {
+        candidates,
+        counts,
+        idle_ttl_seconds: gate.0,
+    })
 }
 
 pub(crate) fn setup_gc_candidate(
@@ -107,8 +213,9 @@ pub(crate) fn setup_gc_candidate(
     id: &str,
     name: &str,
     generation: &str,
+    gate: IdleGate,
 ) -> Result<Option<SetupGcCandidate>, Error> {
-    if !setup_gc_candidate_exists(connection, workspace, id, name, generation)? {
+    if !setup_gc_candidate_exists(connection, workspace, id, name, generation, gate)? {
         return Ok(None);
     }
     Ok(Some(SetupGcCandidate {
@@ -121,14 +228,27 @@ pub(crate) fn setup_gc_candidate(
 /// The exact predicate shared by preview revalidation and finalization. Keep
 /// this deliberately explicit: a newly-created lease/session or a use from a
 /// different workspace/stack makes a formerly eligible candidate ineligible.
+///
+/// The idle gate is repeated here in lockstep with the preview query, including
+/// its "omit the conjunct entirely when disabled" shape. That omission is load
+/// bearing rather than a convenience: finalization runs this predicate inside
+/// the immediate transaction, so if apply applied an age gate that preview did
+/// not, a candidate could be refused at the last step; and if it applied a
+/// *stricter* one, a token the operator confirmed could fail after the fact.
 pub(crate) fn setup_gc_candidate_exists(
     connection: &mut impl SetupGcQuery,
     workspace: &str,
     id: &str,
     name: &str,
     generation: &str,
+    gate: IdleGate,
 ) -> Result<bool, Error> {
-    let rows = connection.setup_gc_query(
+    let idle_sql = if gate.is_enabled() {
+        " AND r.last_used <= ?"
+    } else {
+        ""
+    };
+    let sql = format!(
         "SELECT 1 FROM resources AS r WHERE r.id=? AND r.name=? AND r.generation=? \
          AND r.kind='container' AND r.workspace=? \
          AND r.state='retired' AND r.scope='machine' \
@@ -141,16 +261,20 @@ pub(crate) fn setup_gc_candidate_exists(
             AND (u.workspace<>? OR u.stack<>r.stack OR u.state<>'retired')) \
          AND NOT EXISTS (SELECT 1 FROM leases AS l WHERE l.resource_id=r.id) \
          AND NOT EXISTS (SELECT 1 FROM execution_sessions AS s \
-            WHERE s.container_id=r.id OR s.container_id=r.name) LIMIT 1",
-        &[
-            Value::Text(id.into()),
-            Value::Text(name.into()),
-            Value::Text(generation.into()),
-            Value::Text(workspace.into()),
-            Value::Text(workspace.into()),
-            Value::Text(workspace.into()),
-        ],
-    )?;
+            WHERE s.container_id=r.id OR s.container_id=r.name){idle_sql} LIMIT 1"
+    );
+    let mut binds = vec![
+        Value::Text(id.into()),
+        Value::Text(name.into()),
+        Value::Text(generation.into()),
+        Value::Text(workspace.into()),
+        Value::Text(workspace.into()),
+        Value::Text(workspace.into()),
+    ];
+    if let Some(cutoff) = gate.cutoff() {
+        binds.push(Value::Real(cutoff));
+    }
+    let rows = connection.setup_gc_query(&sql, &binds)?;
     Ok(!rows.is_empty())
 }
 

@@ -171,8 +171,10 @@ impl<'a> Immediate<'a> {
         generation: &str,
         at: f64,
         event_kind: &str,
+        gate: IdleGate,
     ) -> Result<bool, Error> {
-        if !setup_gc_candidate_exists(&mut self.transaction, workspace, id, name, generation)? {
+        if !setup_gc_candidate_exists(&mut self.transaction, workspace, id, name, generation, gate)?
+        {
             return Ok(false);
         }
         self.transaction.execute(
@@ -193,8 +195,10 @@ impl<'a> Immediate<'a> {
         name: &str,
         generation: &str,
         at: f64,
+        gate: IdleGate,
     ) -> Result<bool, Error> {
-        if !setup_gc_candidate_exists(&mut self.transaction, workspace, id, name, generation)? {
+        if !setup_gc_candidate_exists(&mut self.transaction, workspace, id, name, generation, gate)?
+        {
             return Ok(false);
         }
         self.append_event(

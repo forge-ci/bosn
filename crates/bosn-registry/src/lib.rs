@@ -22,12 +22,12 @@ pub mod act;
 pub mod cache_helper;
 pub mod cache_maintenance;
 pub mod cache_migration;
-mod gc_query;
+pub mod gc_query;
 mod immediate;
 mod read_only;
 mod registry;
 mod rows;
-use gc_query::*;
+pub use gc_query::*;
 pub use immediate::*;
 pub use read_only::*;
 use registry::*;
@@ -184,6 +184,9 @@ pub struct SetupGcPreviewCounts {
     pub protected_ambiguous_use: u64,
     pub protected_lease: u64,
     pub protected_session: u64,
+    /// Retired and owned, but inside the idle grace period. Zero when the age
+    /// gate is disabled.
+    pub protected_idle: u64,
     pub excluded_unmanaged: u64,
 }
 
@@ -191,6 +194,9 @@ pub struct SetupGcPreviewCounts {
 pub struct SetupGcPreview {
     pub candidates: Page<SetupGcCandidate>,
     pub counts: SetupGcPreviewCounts,
+    /// The idle gate this preview actually applied, so a caller can report the
+    /// same number back rather than assuming the default was in force.
+    pub idle_ttl_seconds: Option<f64>,
 }
 /// A deliberately conservative candidate for one native manifest volume.
 /// This is an ownership fact only; callers must still prove the exact Docker

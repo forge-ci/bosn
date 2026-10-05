@@ -420,8 +420,9 @@ impl Registry {
         workspace: &str,
         offset: usize,
         limit: usize,
+        gate: IdleGate,
     ) -> Result<SetupGcPreview, Error> {
-        setup_gc_preview(&self.connection, workspace, offset, limit)
+        setup_gc_preview(&self.connection, workspace, offset, limit, gate)
     }
     pub fn manifest_volume_gc_preview(
         &self,
@@ -480,8 +481,9 @@ impl Registry {
         id: &str,
         name: &str,
         generation: &str,
+        gate: IdleGate,
     ) -> Result<Option<SetupGcCandidate>, Error> {
-        setup_gc_candidate(&mut self.connection, workspace, id, name, generation)
+        setup_gc_candidate(&mut self.connection, workspace, id, name, generation, gate)
     }
     pub fn manifest_volume_gc_candidate(
         &mut self,
