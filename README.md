@@ -106,6 +106,22 @@ bosn jobs                                  # what is running now
 bosn daemon serve --state-dir "$HOME/.local/state/bosn" --runner-slots 8 --runner-cpus 4
 ```
 
+## Purge
+
+`bosn purge` wipes Docker objects fast when a disk is full or dockerd is stuck.
+It asks for a scope (`just bosn`: every container, volume, network and image
+whose name contains `bosn`; `bosn and docker`, the default: everything, keeping
+the `bridge`/`host`/`none` networks, plus the build cache). It stops every Bosn
+daemon first, removes in parallel dependency waves (containers, then volumes
+and networks, then images), and restarts a wedged dockerd once
+(`systemctl restart docker`, through `sudo -n`). Without a terminal it needs
+`--scope` and `--yes`.
+
+```bash
+bosn purge --dry-run --scope all          # list what would go, with counts
+bosn purge --scope bosn --yes --jobs 32
+```
+
 ## MCP / Hermes
 
 Run `bosn mcp` over stdio. A typical Hermes registration is:

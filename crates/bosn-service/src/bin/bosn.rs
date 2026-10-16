@@ -56,6 +56,19 @@ mod job;
 mod jobs;
 #[path = "bosn/manifest.rs"]
 mod manifest;
+#[path = "bosn/purge.rs"]
+mod purge;
+#[path = "bosn/purge_exec.rs"]
+mod purge_exec;
+#[path = "bosn/purge_plan.rs"]
+mod purge_plan;
+#[path = "bosn/purge_prompt.rs"]
+mod purge_prompt;
+#[path = "bosn/purge_restart.rs"]
+mod purge_restart;
+#[cfg(test)]
+#[path = "bosn/purge_tests.rs"]
+mod purge_tests;
 #[path = "bosn/registry.rs"]
 mod registry;
 #[path = "bosn/run.rs"]
@@ -120,6 +133,7 @@ fn main() {
         "jobs" => jobs::run(arguments),
         "registry" => run_registry(arguments),
         "gc" => run_gc(arguments),
+        "purge" => purge::run(arguments),
         "scan" => run_scan(arguments),
         "secret" => secret::run(arguments),
         _ => usage(),
@@ -278,6 +292,7 @@ fn usage() -> ! {
         "   or: bosn gc owned --state-dir STATE_DIR --container-ttl-secs N --volume-ttl-secs N --image-ttl-secs N [--max-bytes N] [--apply --yes] [--json]"
     );
     eprintln!("   or: bosn gc release-registry [UUID --yes]");
+    eprintln!("   or: {}", purge::USAGE.trim_start_matches("usage: "));
     eprintln!(
         "   or: bosn gc preview --state-dir STATE_DIR --workspace WORKSPACE [--after CURSOR] [--limit 1..=64] [--json]"
     );

@@ -371,6 +371,16 @@ Decided 2026-10-08. This replaces "one private nested engine per run."
   `bosn ci doctor` is `act doctor --json` run in the engine, typed and printed
   as act prints it.
 
+## `bosn purge` (#664)
+
+The operator's sledgehammer, not retention: no ownership, age or pin gates.
+It never guesses a destructive scope (no terminal and no `--scope` refuses;
+`--scope` without a terminal needs `--yes`). It stops every live daemon
+(`... daemon serve --state-dir X`) through the stop operation before removing
+anything. Every Docker call has a deadline; one that hits it marks dockerd
+wedged, and the run restarts dockerd at most once, then rediscovers. Tests use
+the fake transport in `purge_tests.rs`; never run purge against host Docker.
+
 ## Automatic retention (#545)
 
 Managed garbage collection runs by default while the daemon is running.
