@@ -854,6 +854,15 @@ fn a_run_whose_client_went_away_still_ends_and_is_cleaned() {
         drop(waiter);
         let record = wait_done(&runtime, &run).await;
         assert_eq!(record.conclusion, Some(Conclusion::TimedOut));
+        // The scope close is engine cleanup, which can land after the terminal record on a
+        // loaded host. Wait for it within the same budget `wait_done` grants cleanup, rather
+        // than asserting it at the instant the record turned done.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while backend.closed_scopes.lock().unwrap().is_empty()
+            && std::time::Instant::now() < deadline
+        {
+            async_engine::sleep(Duration::from_millis(10)).await;
+        }
         assert_eq!(
             backend.closed_scopes.lock().unwrap().len(),
             1,
