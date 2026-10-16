@@ -930,6 +930,8 @@ const PROTOCOL_SURFACE: [&str; 6] = [
 // #675 adds optional cancel_requested_at to run records and status events.
 // Older peers ignore the additive field; running stays the wire state until
 // teardown completes, so no protocol bump is required.
+// #650 adds an optional github_proxy request/run field. Preserve this opt-in
+// when updating the protocol surface alongside the current client ownership.
 const PROTOCOL_FINGERPRINT: (u32, &str) = (
     DAEMON_PROTOCOL,
     "86a0486fc5ff67ead8b7e336f8fff18f618128d269608ded0242fa920fd3ed82",
