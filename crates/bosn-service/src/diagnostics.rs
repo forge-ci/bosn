@@ -97,6 +97,8 @@ pub struct ManagedRetentionSummary {
     /// Observed objects kept, counted by why (#545): distinguishes "nothing to do" from
     /// "held for missing labels, foreign ownership, liveness, age or a pin".
     pub held: std::collections::BTreeMap<bosn_core::retention::HoldReason, u64>,
+    /// Planned objects an eager rule selected before their age gate, by rule (#659).
+    pub eager: std::collections::BTreeMap<bosn_core::retention::EagerReason, u64>,
 }
 
 /// Outcome of one `gc --unmanaged --apply`.

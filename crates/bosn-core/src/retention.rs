@@ -63,15 +63,15 @@ pub const DEFAULT_IDLE_VOLUME_BUDGET: i128 = 64 * 1024 * 1024 * 1024;
 /// stop/start cycle is never taken.
 pub const DEFAULT_IDLE_VOLUME_FLOOR: Duration = Duration::from_secs(3600);
 
-/// Disk pressure (#658): free space under Docker's data root below this percentage of the
+/// Disk pressure (#659): free space under Docker's data root below this percentage of the
 /// filesystem.
 pub const PRESSURE_FREE_PERCENT: u64 = 15;
 
-/// Disk pressure (#658): free space under Docker's data root below this many bytes, whatever the
+/// Disk pressure (#659): free space under Docker's data root below this many bytes, whatever the
 /// filesystem's size.
 pub const PRESSURE_FREE_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 
-/// The stopped-container gate under disk pressure (#658), so stopped setup containers stop
+/// The stopped-container gate under disk pressure (#659), so stopped setup containers stop
 /// pinning volumes the zero budget could otherwise reclaim.
 pub const PRESSURE_CONTAINER_TTL: Duration = Duration::from_secs(3600);
 
@@ -162,7 +162,7 @@ impl RetentionPolicy {
         }
     }
 
-    /// This policy on a disk under pressure (#658): the idle volume budget is zero, so every
+    /// This policy on a disk under pressure (#659): the idle volume budget is zero, so every
     /// proven-ours, unmounted, unpinned volume past the idle floor is reclaimed, and the stopped
     /// container gate is at most [`PRESSURE_CONTAINER_TTL`]. Ownership, liveness and pin gates,
     /// the floor and the pre-removal re-check are unchanged.
@@ -188,11 +188,10 @@ impl RetentionPolicy {
     /// The gates a pre-removal re-check applies. The plan decides *which* objects go; the
     /// re-check proves each is still ours, idle and unpinned, and no younger than the shortest
     /// gate the plan could have selected it under (the budget's floor for a volume).
+    /// The eager rules (#659: workspace gone, family cap) can select a volume under any budget,
+    /// so the volume floor always bounds the re-check.
     #[must_use]
     pub fn recheck_gates(self) -> Self {
-        if self.idle_volume_budget.is_none() {
-            return self;
-        }
         Self {
             volume_ttl: self.volume_ttl.min(self.idle_volume_floor),
             ..self
@@ -267,6 +266,8 @@ pub struct RetentionVerdict {
     /// Age past the applicable gate, when the object is held only by its age gate.
     pub age_seconds: Option<f64>,
     pub bytes: Option<i128>,
+    /// Why a volume is reclaimed before its age gate (#659), or `None` for the age gate itself.
+    pub eager: Option<EagerReason>,
 }
 
 impl RetentionVerdict {
@@ -295,6 +296,7 @@ pub fn classify_managed(
         hold: None,
         age_seconds: artifact.age_seconds,
         bytes: artifact.bytes,
+        eager: None,
     };
 
     // 1. Ownership. A bare `bosn-act-*` name is not evidence; only the label set is.
@@ -384,6 +386,18 @@ impl RetentionPlan {
         }
         counts
     }
+
+    /// How many candidates each eager rule selected (#659); age-gated candidates are not counted.
+    #[must_use]
+    pub fn eager_counts(&self) -> BTreeMap<EagerReason, u64> {
+        let mut counts = BTreeMap::new();
+        for verdict in &self.candidates {
+            if let Some(reason) = verdict.eager {
+                *counts.entry(reason).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
 }
 
 /// Build a plan for one pass over the observed Bosn-owned objects.
@@ -397,6 +411,18 @@ pub fn plan_managed(
     artifacts: &[ObservedArtifact],
     our_registry: Option<&str>,
     policy: RetentionPolicy,
+) -> RetentionPlan {
+    plan_managed_with(artifacts, our_registry, policy, &EagerFacts::new())
+}
+
+/// [`plan_managed`] with the per-volume facts the eager rules read (#659). The caller measures
+/// them (the filesystem, the registry); this function stays pure.
+#[must_use]
+pub fn plan_managed_with(
+    artifacts: &[ObservedArtifact],
+    our_registry: Option<&str>,
+    policy: RetentionPolicy,
+    facts: &EagerFacts,
 ) -> RetentionPlan {
     let mut classified: Vec<RetentionVerdict> = artifacts
         .iter()
@@ -412,6 +438,8 @@ pub fn plan_managed(
         }
     }
 
+    eager::promote_workspace_gone(&mut plan, policy, facts);
+    eager::promote_over_family_cap(&mut plan, policy, facts);
     promote_over_idle_volume_budget(&mut plan, policy);
     // Oldest first inside each kind, so ties on an unmeasured age keep a stable order.
     plan.candidates.sort_by(|left, right| {
@@ -483,6 +511,11 @@ fn promote_over_idle_volume_budget(plan: &mut RetentionPlan, policy: RetentionPo
         .map(|index| {
             let mut verdict = plan.held.remove(index);
             verdict.hold = None;
+            verdict.eager = Some(if budget == 0 {
+                EagerReason::DiskPressure
+            } else {
+                EagerReason::IdleBudget
+            });
             verdict
         })
         .collect();
@@ -548,6 +581,9 @@ pub fn age_seconds(created: SystemTime) -> Option<f64> {
     let secs = created.duration_since(UNIX_EPOCH).ok()?.as_secs_f64();
     (secs >= 0.0).then_some(secs)
 }
+
+mod eager;
+pub use eager::{EagerFacts, EagerReason, FAMILY_KEEP, VolumeFacts};
 
 #[cfg(test)]
 mod tests;

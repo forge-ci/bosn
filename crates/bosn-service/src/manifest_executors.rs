@@ -53,8 +53,10 @@ impl ManifestEnsureExecutor for DockerManifestEnsureExecutor {
             // Persist the exact volume contract before Docker can create a
             // volume. A crash after creation therefore leaves a narrow,
             // labelled intent that the next ensure can prove and recover.
+            let repo =
+                crate::repo_identity::probe_async(&runtime.volumes, &request.workspace).await;
             registry
-                .put_manifest_volume_intents(runtime.volumes.clone())
+                .put_manifest_volume_intents(runtime.volumes.clone(), repo)
                 .await
                 .map_err(|error| format!("manifest volume intent unavailable: {error}"))?;
             let ManifestRuntimePlan {

@@ -373,9 +373,18 @@ pub(crate) fn record_manifest_ensure(
 pub(crate) fn put_manifest_volume_intents(
     registry: &mut Registry,
     volumes: &[ManifestVolumeResource],
+    repo: Option<&bosn_registry::WorkspaceRepo>,
 ) -> Result<(), bosn_registry::Error> {
     let mut transaction = registry.begin_immediate()?;
+    // #659: the repository and logical volume name let retention group older checkouts' copies.
+    if let Some(repo) = repo {
+        transaction.put_workspace_repo(repo)?;
+    }
     for volume in volumes {
+        transaction.put_volume_family(&bosn_registry::VolumeFamily {
+            name: volume.name.clone(),
+            volume: volume.volume.clone(),
+        })?;
         transaction.put_volume_creation_intent(&VolumeCreationIntent {
             name: volume.name.clone(),
             labels: volume.labels.clone(),

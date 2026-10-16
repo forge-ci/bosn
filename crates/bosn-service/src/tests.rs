@@ -271,6 +271,7 @@ fn manifest_volume_resource(workspace: &str, stack: &str) -> ManifestVolumeResou
         workspace: workspace.into(),
         retention: Retention::Pinned,
         target: "/var/lib/app".into(),
+        volume: "app".into(),
         labels: BTreeMap::from([
             ("com.zackees.bosn.setup-managed".into(), "v1".into()),
             (

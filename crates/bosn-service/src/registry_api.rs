@@ -6,13 +6,18 @@ impl RegistryActor {
     pub(crate) async fn put_manifest_volume_intents(
         &self,
         volumes: Vec<ManifestVolumeResource>,
+        repo: Option<bosn_registry::WorkspaceRepo>,
     ) -> Result<(), Error> {
         if volumes.is_empty() {
             return Ok(());
         }
         let (reply, wait) = async_engine::oneshot_channel();
         self.sender
-            .send(DbCommand::PutManifestVolumeIntents { volumes, reply })
+            .send(DbCommand::PutManifestVolumeIntents {
+                volumes,
+                repo,
+                reply,
+            })
             .await
             .map_err(|_| Error::ActorClosed)?;
         wait.await.map_err(|_| Error::ActorClosed)?
@@ -683,6 +688,7 @@ pub(crate) enum DbCommand {
     },
     PutManifestVolumeIntents {
         volumes: Vec<ManifestVolumeResource>,
+        repo: Option<bosn_registry::WorkspaceRepo>,
         reply: async_engine::OneshotSender<Result<(), Error>>,
     },
     RecordSetupAdoption {

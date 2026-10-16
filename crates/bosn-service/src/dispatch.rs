@@ -140,6 +140,11 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
                     // that may already have changed, and a preview is not an authorization.
                     let outcome = async_engine::launch_blocking(move || {
                         let engine = DockerEngine::docker();
+                        // #659: the same disk-pressure policy the maintenance pass uses.
+                        let policy = managed_retention::pressure::policy_for_disk(
+                            policy,
+                            managed_retention::pressure::docker_root_disk(&engine),
+                        );
                         managed_retention::managed_retention_pass(
                             &engine, &state_dir, policy, apply,
                         )
@@ -158,6 +163,9 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
                                 owned_deferred: summary.deferred,
                                 owned_failed: summary.failed,
                                 owned_failures: summary.failures,
+                                owned_eager: crate::wire::HeldCountWire::encode_eager(
+                                    &summary.eager,
+                                ),
                                 owned_held: crate::wire::HeldCountWire::encode_counts(
                                     &summary.held,
                                 ),

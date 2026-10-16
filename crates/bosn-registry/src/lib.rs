@@ -26,11 +26,14 @@ mod gc_query;
 mod immediate;
 mod read_only;
 mod registry;
+mod repo_identity;
 mod rows;
 use gc_query::*;
 pub use immediate::*;
 pub use read_only::*;
 use registry::*;
+use repo_identity::create_additive;
+pub use repo_identity::{VolumeFamily, WorkspaceRepo};
 use rows::*;
 
 pub const SCHEMA_VERSION: u32 = 5;

@@ -416,7 +416,7 @@ volumes that are proven ours, unmounted, unpinned and idle for at least
 only shortens the age gate. Ownership, liveness and pin gates still apply, and
 the pre-removal re-check repeats them.
 
-**Disk pressure zeroes the budget** (decided 2026-10-16, #658). An absolute budget
+**Disk pressure zeroes the budget** (decided 2026-10-16, #659). An absolute budget
 still held 64 GiB of idle volumes on a 96%-full host. When the filesystem under
 Docker's data root (`docker info` `DockerRootDir`, measured by statvfs) has less
 than 15% (`PRESSURE_FREE_PERCENT`) or less than 100 GiB (`PRESSURE_FREE_BYTES`)
@@ -427,6 +427,24 @@ liveness and pin gate, and the re-check, are unchanged. The probe lives in the
 service (`managed_retention/pressure.rs`); the planner only gets the policy. A
 root the daemon cannot stat is no pressure, logged once. The pass logs
 `bosn retention: disk pressure (X GiB free, Y%); idle volume budget 0`.
+
+**Eager rules for volumes that can never be reused** (decided 2026-10-16, #659).
+A stack/spec volume's identity hashes its workspace path, so every worktree
+mints its own copy. The planner (`retention/eager.rs`, fed typed `EagerFacts`
+by `managed_retention/eager_facts.rs`) reclaims an idle owned volume early
+when (1) **workspace-gone**: its recorded workspace is absolute and a definite
+NotFound, or (2) **family-cap**: it is older than the newest `FAMILY_KEEP` (3)
+idle volumes of its family (repository + stack + scope + logical volume name).
+The repository is the canonical `git rev-parse --git-common-dir` (else the
+origin URL), recorded on manifest ensure with HEAD and branch in the registry's
+`workspace_repos` table; `volume_families` maps each Docker volume to its
+logical name. Those two tables are additive (created on writer open), so they
+are not a `SCHEMA_VERSION` bump; older readers ignore them. A volume with no
+recorded identity is never grouped by guessing. Both rules keep every gate:
+ownership, liveness, pin, the 1 h floor (the re-check always uses it) and the
+pre-removal re-check. Each pass logs `planned before their age gate:
+workspace-gone=N, family-cap=N, disk-pressure=N` (or `idle-budget`), and `bosn gc owned`
+reports the same counts as `eager`. Purging a merged PR's volumes is #661.
 
 ## Shared CI cache budget (#544)
 

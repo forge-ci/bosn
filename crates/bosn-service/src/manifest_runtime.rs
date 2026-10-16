@@ -161,6 +161,7 @@ pub(crate) fn manifest_named_volumes(
                 workspace: workspace.into(),
                 retention: volume.retention,
                 target,
+                volume: volume.name.clone(),
                 labels,
             })
         })

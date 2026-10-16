@@ -637,6 +637,8 @@ pub struct ManifestVolumeResource {
     pub workspace: String,
     pub retention: Retention,
     pub target: String,
+    /// The stack's logical volume name, stable across workspaces (#659 families).
+    pub volume: String,
     pub labels: BTreeMap<String, String>,
 }
 

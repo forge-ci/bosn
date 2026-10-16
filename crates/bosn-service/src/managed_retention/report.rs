@@ -17,7 +17,7 @@ use crate::diagnostics::ManagedRetentionSummary;
 /// ownership, liveness, pin and age gates in [`super::managed_retention_pass`].
 pub fn maintenance_pass(state_dir: &Path) {
     let engine = DockerEngine::docker();
-    // #658: on a disk under pressure the idle volume budget is zero and the stopped-container
+    // #659: on a disk under pressure the idle volume budget is zero and the stopped-container
     // gate is shorter. The probe stays here; the planner only sees the resulting policy.
     let policy = super::pressure::policy_for_disk(
         RetentionPolicy::default(),
@@ -90,6 +90,9 @@ pub fn report_pass(outcome: &ManagedRetentionOutcome) {
     if let Some(line) = pass_report_line(summary) {
         eprintln!("bosn retention: {line}");
     }
+    if let Some(line) = eager_report_line(summary) {
+        eprintln!("bosn retention: {line}");
+    }
     if let Some(line) = held_report_line(summary) {
         eprintln!("bosn retention: {line}");
     }
@@ -120,6 +123,22 @@ pub(super) fn pass_report_line(summary: &ManagedRetentionSummary) -> Option<Stri
             summary.planned, summary.deferred,
         )
     })
+}
+
+/// Which eager rule selected each planned volume (#659), or `None` when none did.
+pub(super) fn eager_report_line(summary: &ManagedRetentionSummary) -> Option<String> {
+    if summary.eager.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = summary
+        .eager
+        .iter()
+        .map(|(reason, count)| format!("{}={count}", reason.as_str()))
+        .collect();
+    Some(format!(
+        "planned before their age gate: {}",
+        parts.join(", ")
+    ))
 }
 
 /// Why observed objects were kept, or `None` when nothing notable was held (#545).

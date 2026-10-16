@@ -754,9 +754,14 @@ pub(crate) async fn registry_actor(
                     }
                 }
             }
-            DbCommand::PutManifestVolumeIntents { volumes, reply } => {
+            DbCommand::PutManifestVolumeIntents {
+                volumes,
+                repo,
+                reply,
+            } => {
                 let worker = async_engine::launch_blocking(move || {
-                    let result = put_manifest_volume_intents(&mut registry, &volumes);
+                    let result =
+                        put_manifest_volume_intents(&mut registry, &volumes, repo.as_ref());
                     (registry, result)
                 });
                 match worker.await {

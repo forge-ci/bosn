@@ -16,10 +16,14 @@ impl Registry {
         let identity = fs::path_identity(path)?;
         let writer = acquire_writer_lock(path)?;
         verify_database_identity(path, identity)?;
-        let connection =
+        let mut connection =
             Connection::open_with_busy_timeout(path, std::time::Duration::from_secs(5))?;
         Self::validate(&connection, path)?;
         verify_database_identity(path, identity)?;
+        // #659: additive tables, not a schema bump; idempotent on every writer open.
+        let mut transaction = connection.begin_immediate()?;
+        create_additive(&mut transaction)?;
+        transaction.commit()?;
         Ok(Self {
             connection,
             _writer: writer,
@@ -73,6 +77,7 @@ impl Registry {
         for statement in SCHEMA.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             transaction.execute(statement, &[])?;
         }
+        create_additive(&mut transaction)?;
         transaction.execute(
             "INSERT INTO meta(key, value) VALUES (?, ?), (?, ?)",
             &[

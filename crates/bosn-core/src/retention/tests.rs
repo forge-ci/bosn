@@ -484,7 +484,7 @@ fn disk(free_gib: u64, total_gib: u64) -> DiskSpace {
     }
 }
 
-/// #658: the development host at 96% full (83 GB free of 1.8 TB) is under pressure; a roomy
+/// #659: the development host at 96% full (83 GB free of 1.8 TB) is under pressure; a roomy
 /// disk is not; either threshold alone is enough; an empty report proves nothing.
 #[test]
 fn disk_pressure_is_low_fraction_or_low_bytes() {
@@ -504,7 +504,7 @@ fn without_pressure_the_policy_is_unchanged() {
     assert_eq!(policy.for_disk(Some(disk(800, 1676))), policy);
 }
 
-/// #658: on a full disk the idle budget is zero, so all idle volumes past the 1 h floor go,
+/// #659: on a full disk the idle budget is zero, so all idle volumes past the 1 h floor go,
 /// while mounted, pinned and too-young ones still stay.
 #[test]
 fn under_pressure_every_idle_volume_past_the_floor_is_reclaimed() {
@@ -555,4 +555,135 @@ fn under_pressure_stopped_containers_use_the_shorter_gate() {
         classify_managed(&running, Some(REGISTRY), pressured).hold,
         Some(HoldReason::InUse)
     );
+}
+
+fn facts(entries: &[(&str, bool, Option<&str>)]) -> EagerFacts {
+    entries
+        .iter()
+        .map(|(id, gone, family)| {
+            (
+                (*id).to_owned(),
+                VolumeFacts {
+                    workspace_gone: *gone,
+                    family: family.map(str::to_owned),
+                },
+            )
+        })
+        .collect()
+}
+
+fn eager_of(plan: &RetentionPlan) -> Vec<(&str, Option<EagerReason>)> {
+    plan.candidates
+        .iter()
+        .map(|v| (v.id.as_str(), v.eager))
+        .collect()
+}
+
+/// #659 rule 1: a gone workspace's idle volume goes at once, whatever the budget; mounted,
+/// pinned and too-young ones stay.
+#[test]
+fn a_volume_whose_workspace_is_gone_is_reclaimed_eagerly() {
+    let artifacts = vec![
+        idle_volume("gone", 2.0, 1, false, false),
+        idle_volume("gone-young", 0.5, 1, false, false),
+        idle_volume("gone-mounted", 5.0, 1, true, false),
+        idle_volume("gone-pinned", 5.0, 1, false, true),
+        idle_volume("present", 5.0, 1, false, false),
+    ];
+    let facts = facts(&[
+        ("gone", true, None),
+        ("gone-young", true, None),
+        ("gone-mounted", true, None),
+        ("gone-pinned", true, None),
+        ("present", false, None),
+    ]);
+    for policy in [
+        RetentionPolicy::default(),
+        RetentionPolicy::default().under_disk_pressure(),
+    ] {
+        let plan = plan_managed_with(&artifacts, Some(REGISTRY), policy, &facts);
+        let mut got = eager_of(&plan);
+        got.sort_unstable();
+        if policy.idle_volume_budget == Some(0) {
+            assert_eq!(
+                got,
+                [
+                    ("gone", Some(EagerReason::WorkspaceGone)),
+                    ("present", Some(EagerReason::DiskPressure))
+                ]
+            );
+        } else {
+            assert_eq!(got, [("gone", Some(EagerReason::WorkspaceGone))]);
+        }
+        assert_eq!(plan.held_counts().get(&HoldReason::InUse), Some(&1));
+        assert_eq!(plan.held_counts().get(&HoldReason::Pinned), Some(&1));
+    }
+    let without = plan_managed(&artifacts, Some(REGISTRY), RetentionPolicy::default());
+    assert!(without.candidates.is_empty(), "no facts, no eager removal");
+}
+
+/// #659 rule 3: per family keep the newest three idle volumes; older ones past the floor go.
+/// Volumes without a family are never grouped.
+#[test]
+fn a_family_keeps_its_newest_three_idle_volumes() {
+    let artifacts = vec![
+        idle_volume("a-young", 0.5, 1, false, false),
+        idle_volume("a-2h", 2.0, 1, false, false),
+        idle_volume("a-3h", 3.0, 1, false, false),
+        idle_volume("a-4h", 4.0, 1, false, false),
+        idle_volume("a-5h", 5.0, 1, false, false),
+        idle_volume("a-mounted", 9.0, 1, true, false),
+        idle_volume("b-6h", 6.0, 1, false, false),
+        idle_volume("none-1", 7.0, 1, false, false),
+        idle_volume("none-2", 8.0, 1, false, false),
+        idle_volume("none-3", 9.0, 1, false, false),
+        idle_volume("none-4", 10.0, 1, false, false),
+    ];
+    let facts = facts(&[
+        ("a-young", false, Some("repo\0cook\0target")),
+        ("a-2h", false, Some("repo\0cook\0target")),
+        ("a-3h", false, Some("repo\0cook\0target")),
+        ("a-4h", false, Some("repo\0cook\0target")),
+        ("a-5h", false, Some("repo\0cook\0target")),
+        ("a-mounted", false, Some("repo\0cook\0target")),
+        ("b-6h", false, Some("repo\0cook\0home")),
+    ]);
+    let plan = plan_managed_with(
+        &artifacts,
+        Some(REGISTRY),
+        RetentionPolicy::default(),
+        &facts,
+    );
+    let mut got = eager_of(&plan);
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            ("a-4h", Some(EagerReason::FamilyCap)),
+            ("a-5h", Some(EagerReason::FamilyCap))
+        ]
+    );
+    assert_eq!(plan.eager_counts().get(&EagerReason::FamilyCap), Some(&2));
+
+    let pressured = plan_managed_with(
+        &artifacts,
+        Some(REGISTRY),
+        RetentionPolicy::default().under_disk_pressure(),
+        &facts,
+    );
+    let counts = pressured.eager_counts();
+    assert_eq!(counts.get(&EagerReason::FamilyCap), Some(&2));
+    // Under pressure the rest past the floor go too; the young one and the mounted one stay.
+    assert_eq!(counts.get(&EagerReason::DiskPressure), Some(&7));
+    assert_eq!(
+        pressured.held_counts().get(&HoldReason::WithinTtl),
+        Some(&1)
+    );
+}
+
+#[test]
+fn eager_reasons_round_trip() {
+    for reason in EagerReason::ALL {
+        assert_eq!(EagerReason::parse(reason.as_str()), Some(reason));
+    }
 }

@@ -170,7 +170,7 @@ fn record_retention(
     }
 }
 
-fn read_all<T>(
+pub(super) fn read_all<T>(
     mut page: impl FnMut(usize) -> Result<bosn_registry::Page<T>, bosn_registry::Error>,
 ) -> Result<Vec<T>, String> {
     let mut items = Vec::new();

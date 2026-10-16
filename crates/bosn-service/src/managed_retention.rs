@@ -44,7 +44,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 
 use bosn_core::ResourceKind;
-use bosn_core::retention::{RetentionPolicy, RetentionVerdict, classify_managed, plan_managed};
+use bosn_core::retention::{
+    RetentionPolicy, RetentionVerdict, classify_managed, plan_managed_with,
+};
 use bosn_engine::{CensusRead, DockerEngine, RunOptions};
 
 use crate::diagnostics::ManagedRetentionSummary;
@@ -164,13 +166,16 @@ pub fn managed_retention_pass(
                 failures: Vec::new(),
                 refused: Some(detail),
                 held: std::collections::BTreeMap::new(),
+                eager: std::collections::BTreeMap::new(),
             },
             plan: bosn_core::retention::RetentionPlan::default(),
             setup_containers,
         };
     }
 
-    let plan = plan_managed(&artifacts, our_registry.as_deref(), policy);
+    // #659: which idle volumes can never be reused (gone workspace, older family members).
+    let facts = eager_facts::load(state_dir, &artifacts);
+    let plan = plan_managed_with(&artifacts, our_registry.as_deref(), policy, &facts);
     let mut removed = 0_u64;
     let mut removed_bytes = 0_i128;
     let mut failed = 0_u64;
@@ -222,6 +227,7 @@ pub fn managed_retention_pass(
             failures,
             refused: None,
             held: plan.held_counts(),
+            eager: plan.eager_counts(),
         },
         plan,
         setup_containers,
@@ -663,7 +669,7 @@ fn image_is_unused(engine: &DockerEngine, id: &str, options: RunOptions) -> bool
     matches!(engine.container_ids_using_image(id, options), Ok(ids) if ids.is_empty())
 }
 
-fn now_seconds() -> f64 {
+pub(crate) fn now_seconds() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
@@ -941,9 +947,10 @@ use report::{auto_retention_enabled, pass_report_line, setup_container_report_li
 mod authority;
 pub(crate) mod catalog;
 pub use catalog::{Release, labelled_registries, release_registry};
+mod eager_facts;
 mod idle;
 mod images;
-mod pressure;
+pub(crate) mod pressure;
 mod registered;
 mod running;
 mod sizes;

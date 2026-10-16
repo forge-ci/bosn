@@ -578,7 +578,7 @@ fn manifest_volume_intent_precedes_engine_work_and_is_consumed_with_success() {
     let workspace = "/canonical/manifest";
     let volume = manifest_volume_resource(workspace, "app");
 
-    put_manifest_volume_intents(&mut registry, std::slice::from_ref(&volume)).unwrap();
+    put_manifest_volume_intents(&mut registry, std::slice::from_ref(&volume), None).unwrap();
     let intents = registry.volume_creation_intents(0, 8).unwrap().items;
     assert_eq!(intents.len(), 1);
     assert_eq!(intents[0].name, volume.name);

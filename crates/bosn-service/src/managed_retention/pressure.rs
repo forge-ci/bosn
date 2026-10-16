@@ -1,4 +1,4 @@
-//! The disk-pressure probe for the maintenance pass (#658).
+//! The disk-pressure probe for the maintenance pass (#659).
 //!
 //! The planner in `bosn-core` stays pure: this module measures the filesystem holding Docker's
 //! data root and hands back a typed [`DiskSpace`], which the pass turns into a pressured policy.
@@ -16,7 +16,7 @@ static UNMEASURED_LOGGED: AtomicBool = AtomicBool::new(false);
 /// Free and total bytes under `engine`'s data root, or `None` when the root is unknown or not
 /// visible from this process's mount namespace. `None` is "no pressure", never pressure.
 #[must_use]
-pub fn docker_root_disk(engine: &DockerEngine) -> Option<DiskSpace> {
+pub(crate) fn docker_root_disk(engine: &DockerEngine) -> Option<DiskSpace> {
     let root = crate::unmanaged::docker_root_dir(engine)?;
     measure(&root)
 }
@@ -31,7 +31,7 @@ fn measure(root: &Path) -> Option<DiskSpace> {
 }
 
 /// `policy` adjusted for the measured disk, logging the decision.
-pub fn policy_for_disk(policy: RetentionPolicy, disk: Option<DiskSpace>) -> RetentionPolicy {
+pub(crate) fn policy_for_disk(policy: RetentionPolicy, disk: Option<DiskSpace>) -> RetentionPolicy {
     match disk {
         None => {
             if !UNMEASURED_LOGGED.swap(true, Ordering::Relaxed) {
