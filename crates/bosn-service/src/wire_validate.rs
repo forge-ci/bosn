@@ -299,6 +299,9 @@ pub(crate) fn validate_manifest_app_task_request_wire(request: &Request) -> Resu
     {
         return Err(Error::Protocol("invalid manifest app task follow lease"));
     }
+    if CleanScope::from_wire_code(request.task_clean).is_none() {
+        return Err(Error::Protocol("invalid manifest app task clean scope"));
+    }
     Ok(())
 }
 

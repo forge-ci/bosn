@@ -234,7 +234,9 @@ pub(crate) fn manifest_app_task_schema() -> Value {
         "stack":{"type":"string","minLength":1,"maxLength":128},
         "task_name":{"type":"string","minLength":1,"maxLength":64,"description":"A declared task belonging to the selected stack."},
         "deadline_ms":{"type":"integer","minimum":1,"maximum":14400000},
-        "output_limit":{"type":"integer","minimum":1,"maximum":67108864}
+        "output_limit":{"type":"integer","minimum":1,"maximum":67108864},
+        "clean":{"type":"string","enum":["none","checkout","all"],"description":"Volumes to discard before the run (#666): checkout = this checkout's stack volumes, all = also machine caches. Default none."},
+        "wait":{"type":"boolean","description":"Wait for the task-name singleton instead of refusing (#666). Default false."}
     }})
 }
 

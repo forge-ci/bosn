@@ -5,9 +5,9 @@
 
 use bosn_core::{parse_and_plan_compose_yaml, parse_setup_config_locator};
 use bosn_service::{
-    Client as ServiceClient, DoctorReport as ServiceDoctorReport, JobLogPage as ServiceJobLogPage,
-    JobStatus as ServiceJobStatus, MAX_REGISTRY_DIAGNOSTIC_PAGE, ManifestAppTaskJobRequest,
-    ManifestConvergeJobRequest, ManifestEnsureJobRequest,
+    CleanScope, Client as ServiceClient, DoctorReport as ServiceDoctorReport,
+    JobLogPage as ServiceJobLogPage, JobStatus as ServiceJobStatus, MAX_REGISTRY_DIAGNOSTIC_PAGE,
+    ManifestAppTaskJobRequest, ManifestConvergeJobRequest, ManifestEnsureJobRequest,
     ManifestVolumeGcApplyResult as ServiceManifestVolumeGcApplyResult,
     ManifestVolumeGcPreviewPage as ServiceManifestVolumeGcPreviewPage,
     RegistryResourcePage as ServiceRegistryResourcePage, SetupAdoptRequest, SetupAppTaskJobRequest,
@@ -606,7 +606,7 @@ impl Client {
     /// Submit one named task inside an already ensured supported manifest
     /// stack. The daemon re-reads the declaration and accepts no command or
     /// container selector from Python.
-    #[pyo3(signature = (workspace, manifest, stack, task_name, *, deadline_ms, output_limit))]
+    #[pyo3(signature = (workspace, manifest, stack, task_name, *, deadline_ms, output_limit, clean=None, wait=false))]
     #[allow(clippy::too_many_arguments)]
     fn submit_manifest_app_task(
         &self,
@@ -616,10 +616,18 @@ impl Client {
         task_name: String,
         deadline_ms: u64,
         output_limit: u32,
+        clean: Option<&str>,
+        wait: bool,
         py: Python<'_>,
     ) -> PyResult<u64> {
         validate_manifest_ensure_input(&workspace, &manifest, &stack, deadline_ms, output_limit)?;
         validate_manifest_task_name(&task_name)?;
+        let clean = match clean {
+            None | Some("none") => CleanScope::None,
+            Some(name) => CleanScope::parse(name).ok_or_else(|| {
+                PyValueError::new_err("clean must be None, 'none', 'checkout' or 'all'")
+            })?,
+        };
         let state_dir = self.state_dir.clone();
         py.detach(move || {
             submit_manifest_app_task(
@@ -631,6 +639,8 @@ impl Client {
                     task_name,
                     deadline: Duration::from_millis(deadline_ms),
                     output_limit: output_limit as usize,
+                    clean,
+                    wait,
                 },
             )
             .map_err(service_error)

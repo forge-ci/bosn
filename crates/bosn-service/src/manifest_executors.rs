@@ -158,6 +158,18 @@ impl DockerManifestAppTaskExecutor {
         }
     }
 }
+/// The refusal for `--clean`/`--wait` until ephemeral task containers land (#666 slice 2).
+pub const RUN_FLAGS_UNIMPLEMENTED: &str =
+    "`--clean`/`--wait` need ephemeral task containers (#666), not implemented yet";
+/// Fail a request carrying `--clean` or `--wait`: never silently ignore them.
+pub(crate) fn refuse_unimplemented_run_flags(
+    request: &ManifestAppTaskJobRequest,
+) -> Result<(), String> {
+    if request.clean != CleanScope::None || request.wait {
+        return Err(RUN_FLAGS_UNIMPLEMENTED.into());
+    }
+    Ok(())
+}
 impl ManifestAppTaskExecutor for DockerManifestAppTaskExecutor {
     #[expect(clippy::too_many_lines, reason = "baseline, ci.yml#229")]
     fn execute<'a>(
@@ -168,6 +180,7 @@ impl ManifestAppTaskExecutor for DockerManifestAppTaskExecutor {
         session: &'a dyn ManifestAppTaskSessionRecorder,
     ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
         Box::pin(async move {
+            refuse_unimplemented_run_flags(&request)?;
             let quarter = request.output_limit / 4;
             let exec_output = request.output_limit.saturating_sub(quarter * 3);
             if quarter == 0 || exec_output == 0 {

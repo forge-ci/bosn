@@ -435,6 +435,8 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
                             task_name: r.setup_task_name,
                             deadline: Duration::from_millis(r.setup_deadline_ms),
                             output_limit: r.setup_output_limit as usize,
+                            clean: CleanScope::from_wire_code(r.task_clean).unwrap_or_default(),
+                            wait: r.task_wait,
                         },
                         (r.follow_lease_ms != 0).then(|| Duration::from_millis(r.follow_lease_ms)),
                     )

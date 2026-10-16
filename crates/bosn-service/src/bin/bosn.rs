@@ -15,10 +15,10 @@ use std::{
 use bosn_core::{ResourceKind, parse_and_plan_compose_yaml, parse_setup_config_locator};
 use bosn_engine::{DockerEngine, RunOptions};
 use bosn_service::{
-    Client, JobLogPage, JobStatus, ManifestAppTaskJobRequest, ManifestConvergeJobRequest,
-    ManifestEnsureJobRequest, PythonV4ObservedResource, PythonV4ReconcileExecutor,
-    SetupEnsureJobRequest, SetupPreparePolicy, SetupPrepareRequest, SetupTaskJobRequest,
-    apply_python_v4_reconciliation, preview_python_v4_reconciliation,
+    CleanScope, Client, JobLogPage, JobStatus, ManifestAppTaskJobRequest,
+    ManifestConvergeJobRequest, ManifestEnsureJobRequest, PythonV4ObservedResource,
+    PythonV4ReconcileExecutor, SetupEnsureJobRequest, SetupPreparePolicy, SetupPrepareRequest,
+    SetupTaskJobRequest, apply_python_v4_reconciliation, preview_python_v4_reconciliation,
 };
 use bosn_setup::{
     SetupAcquirePolicy, SetupPlan, SetupPlanAppSource, SetupPlanRequest, SetupSourceKind,

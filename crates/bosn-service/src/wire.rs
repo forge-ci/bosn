@@ -631,6 +631,13 @@ pub(crate) struct Request {
     /// that predates the window; the daemon serves it as before.
     #[prost(uint32, tag = "29")]
     pub(crate) client_protocol: u32,
+    /// Manifest app task only (#666): [`CleanScope::wire_code`]. Zero from an
+    /// older client means no clean.
+    #[prost(uint32, tag = "30")]
+    pub(crate) task_clean: u32,
+    /// Manifest app task only (#666): wait for the task-name singleton.
+    #[prost(bool, tag = "31")]
+    pub(crate) task_wait: bool,
 }
 impl Request {
     pub(crate) fn operation(operation: u32) -> Self {
@@ -663,6 +670,8 @@ impl Request {
             owned_image_ttl_secs: 0,
             owned_max_bytes: 0,
             owned_confirm: false,
+            task_clean: 0,
+            task_wait: false,
             client_protocol: DAEMON_PROTOCOL,
         }
     }

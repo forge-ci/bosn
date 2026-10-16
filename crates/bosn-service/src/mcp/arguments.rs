@@ -227,13 +227,33 @@ pub(crate) fn manifest_app_task_request(
             "task_name",
             "deadline_ms",
             "output_limit",
+            "clean",
+            "wait",
         ],
     )?;
     let base = manifest_ensure_request(&{
         let mut copied = arguments.clone();
-        copied.remove("task_name");
+        for key in ["task_name", "clean", "wait"] {
+            copied.remove(key);
+        }
         copied
     })?;
+    let clean = match arguments.get("clean") {
+        None => CleanScope::None,
+        Some(value) => value
+            .as_str()
+            .and_then(|name| match name {
+                "none" => Some(CleanScope::None),
+                other => CleanScope::parse(other),
+            })
+            .ok_or(ToolFailure::Invalid("clean must be none, checkout or all"))?,
+    };
+    let wait = match arguments.get("wait") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or(ToolFailure::Invalid("wait must be a boolean"))?,
+    };
     let task_name = required_setup_task_name(arguments)?;
     Ok(ManifestAppTaskJobRequest {
         workspace: base.workspace,
@@ -242,6 +262,8 @@ pub(crate) fn manifest_app_task_request(
         task_name,
         deadline: base.deadline,
         output_limit: base.output_limit,
+        clean,
+        wait,
     })
 }
 

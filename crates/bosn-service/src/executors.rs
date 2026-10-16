@@ -119,6 +119,47 @@ pub struct ManifestAppTaskJobRequest {
     pub task_name: String,
     pub deadline: Duration,
     pub output_limit: usize,
+    /// Which named volumes to discard before the run (#666 `--clean`).
+    pub clean: CleanScope,
+    /// Wait for the task-name singleton instead of refusing (#666 `--wait`).
+    pub wait: bool,
+}
+/// Which named volumes `bosn run --clean` discards before a task run (#666).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CleanScope {
+    /// Reattach every volume (no `--clean`).
+    #[default]
+    None,
+    /// `--clean`: this checkout's `scope = "stack"` volumes.
+    Checkout,
+    /// `--clean=all`: the checkout's volumes and the machine caches.
+    All,
+}
+impl CleanScope {
+    /// The wire code (request tag 30); zero is `None`, so an old client reads as no clean.
+    pub fn wire_code(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::Checkout => 1,
+            Self::All => 2,
+        }
+    }
+    pub fn from_wire_code(code: u32) -> Option<Self> {
+        match code {
+            0 => Some(Self::None),
+            1 => Some(Self::Checkout),
+            2 => Some(Self::All),
+            _ => None,
+        }
+    }
+    /// The user-facing names: `checkout` (`--clean`) and `all` (`--clean=all`).
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "checkout" => Some(Self::Checkout),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
 }
 /// Explicit, confirmed restoration of a lost local registry record for an
 /// already-existing Bosn-managed setup application. It has no engine targets:

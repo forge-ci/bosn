@@ -14,8 +14,8 @@ use std::{
 };
 
 use bosn_service::{
-    Client, JobStatus, MANIFEST_MAX_DEADLINE, MANIFEST_MAX_OUTPUT, ManifestAppTaskJobRequest,
-    ManifestEnsureJobRequest,
+    CleanScope, Client, JobStatus, MANIFEST_MAX_DEADLINE, MANIFEST_MAX_OUTPUT,
+    ManifestAppTaskJobRequest, ManifestEnsureJobRequest,
 };
 use kernal_api::async_engine::{self, Runtime, RuntimeBuilder};
 
@@ -46,6 +46,10 @@ pub struct RunArguments {
     pub deadline: Option<Duration>,
     pub output_limit: usize,
     pub no_ensure: bool,
+    /// `--clean` (this checkout's stack volumes) or `--clean=all` (also machine volumes).
+    pub clean: CleanScope,
+    /// `--wait`: wait for the task-name singleton instead of refusing.
+    pub wait: bool,
 }
 
 pub fn run(arguments: impl Iterator<Item = OsString>) {
@@ -61,7 +65,7 @@ pub fn run(arguments: impl Iterator<Item = OsString>) {
     std::process::exit(code)
 }
 
-pub const USAGE: &str = "usage: bosn run --task NAME [--stack NAME] [--manifest PATH] [--state-dir STATE_DIR] [--deadline-ms 1..=14400000] [--output-limit 1..=67108864] [--no-ensure]\n   or: bosn run --stack NAME [--manifest PATH] [--state-dir STATE_DIR] [--deadline-ms 1..=14400000] [--output-limit 1..=67108864]";
+pub const USAGE: &str = "usage: bosn run --task NAME [--stack NAME] [--manifest PATH] [--state-dir STATE_DIR] [--deadline-ms 1..=14400000] [--output-limit 1..=67108864] [--no-ensure] [--clean | --clean=all] [--wait]\n   or: bosn run --stack NAME [--manifest PATH] [--state-dir STATE_DIR] [--deadline-ms 1..=14400000] [--output-limit 1..=67108864]";
 
 pub fn parse_arguments(
     mut arguments: impl Iterator<Item = OsString>,
@@ -73,6 +77,8 @@ pub fn parse_arguments(
     let mut deadline = None;
     let mut output_limit = None;
     let mut no_ensure = false;
+    let mut clean = None;
+    let mut wait = false;
     while let Some(flag) = arguments.next() {
         let flag = flag
             .into_string()
@@ -82,6 +88,19 @@ pub fn parse_arguments(
                 return Err("--no-ensure given twice".into());
             }
             no_ensure = true;
+            continue;
+        }
+        if flag == "--wait" {
+            if wait {
+                return Err("--wait given twice".into());
+            }
+            wait = true;
+            continue;
+        }
+        if let Some(scope) = clean_flag(&flag)? {
+            if clean.replace(scope).is_some() {
+                return Err("--clean given more than once".into());
+            }
             continue;
         }
         let value = arguments
@@ -154,6 +173,9 @@ pub fn parse_arguments(
     if task.is_none() && no_ensure {
         return Err("--no-ensure requires --task".into());
     }
+    if task.is_none() && (clean.is_some() || wait) {
+        return Err("--clean and --wait require --task".into());
+    }
     Ok(RunArguments {
         task,
         stack,
@@ -162,7 +184,22 @@ pub fn parse_arguments(
         deadline,
         output_limit: output_limit.unwrap_or(MANIFEST_MAX_OUTPUT),
         no_ensure,
+        clean: clean.unwrap_or_default(),
+        wait,
     })
+}
+
+/// `--clean` is this checkout; `--clean=SCOPE` names `checkout` or `all`.
+fn clean_flag(flag: &str) -> Result<Option<CleanScope>, String> {
+    if flag == "--clean" {
+        return Ok(Some(CleanScope::Checkout));
+    }
+    let Some(value) = flag.strip_prefix("--clean=") else {
+        return Ok(None);
+    };
+    CleanScope::parse(value)
+        .map(Some)
+        .ok_or_else(|| format!("--clean={value} is not a clean scope (checkout or all)"))
 }
 
 fn valid_name(value: &str) -> Option<String> {
@@ -332,6 +369,8 @@ fn execute(arguments: RunArguments) -> Result<i32, String> {
                 task_name: task.clone(),
                 deadline: arguments.deadline.unwrap_or(DEFAULT_TASK_DEADLINE),
                 output_limit: arguments.output_limit,
+                clean: arguments.clean,
+                wait: arguments.wait,
             },
             FOLLOW_LEASE,
         ))
@@ -642,6 +681,37 @@ mod tests {
         assert_eq!(parsed.deadline, None);
         assert_eq!(parsed.output_limit, MANIFEST_MAX_OUTPUT);
         assert!(!parsed.no_ensure);
+        assert_eq!(parsed.clean, CleanScope::None);
+        assert!(!parsed.wait);
+    }
+
+    #[test]
+    fn clean_and_wait_flags_are_typed() {
+        assert_eq!(
+            args(&["--task", "a", "--clean"]).unwrap().clean,
+            CleanScope::Checkout
+        );
+        assert_eq!(
+            args(&["--task", "a", "--clean=checkout"]).unwrap().clean,
+            CleanScope::Checkout
+        );
+        assert_eq!(
+            args(&["--clean=all", "--task", "a"]).unwrap().clean,
+            CleanScope::All
+        );
+        let waited = args(&["--task", "a", "--wait"]).unwrap();
+        assert!(waited.wait);
+        assert_eq!(waited.clean, CleanScope::None);
+        for bad in [
+            &["--task", "a", "--clean=bogus"][..],
+            &["--task", "a", "--clean", "--clean=all"],
+            &["--task", "a", "--clean", "--clean"],
+            &["--task", "a", "--wait", "--wait"],
+            &["--stack", "s", "--clean"],
+            &["--stack", "s", "--wait"],
+        ] {
+            assert!(args(bad).is_err(), "{bad:?} should be refused");
+        }
     }
 
     #[test]

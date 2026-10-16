@@ -188,6 +188,7 @@ mod manifest_ensure;
 mod manifest_plan;
 mod python_v4;
 mod reconcile_wire;
+mod run_flags;
 mod setup_ensure;
 mod setup_rollover;
 

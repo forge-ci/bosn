@@ -835,6 +835,8 @@ impl Client {
                 setup_deadline_ms: deadline_ms,
                 setup_output_limit: output_limit,
                 follow_lease_ms,
+                task_clean: request.clean.wire_code(),
+                task_wait: request.wait,
                 ..Request::operation(23)
             })
             .await?

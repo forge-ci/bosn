@@ -15,13 +15,14 @@
 //! numeric arguments are bounded before they reach the native daemon.
 
 use crate::{
-    Client, DoctorReport, Error, JobLogPage, JobStatus, MANIFEST_MAX_DEADLINE, MANIFEST_MAX_OUTPUT,
-    MAX_REGISTRY_DIAGNOSTIC_PAGE, ManifestAppTaskJobRequest, ManifestConvergeJobRequest,
-    ManifestEnsureJobRequest, ManifestVolumeGcApplyResult, ManifestVolumeGcPreviewPage,
-    RegistryResourcePage, SetupAdoptRequest, SetupAdoptResult, SetupAppTaskJobRequest,
-    SetupDoneResult, SetupEnsureEventPage, SetupEnsureJobRequest, SetupGcApplyResult,
-    SetupGcPreviewPage, SetupPreparePolicy, SetupPrepareRequest, SetupReconcileMissingRepairResult,
-    SetupReconcilePreviewPage, SetupRetiredStopResult, SetupTaskJobRequest, Status,
+    CleanScope, Client, DoctorReport, Error, JobLogPage, JobStatus, MANIFEST_MAX_DEADLINE,
+    MANIFEST_MAX_OUTPUT, MAX_REGISTRY_DIAGNOSTIC_PAGE, ManifestAppTaskJobRequest,
+    ManifestConvergeJobRequest, ManifestEnsureJobRequest, ManifestVolumeGcApplyResult,
+    ManifestVolumeGcPreviewPage, RegistryResourcePage, SetupAdoptRequest, SetupAdoptResult,
+    SetupAppTaskJobRequest, SetupDoneResult, SetupEnsureEventPage, SetupEnsureJobRequest,
+    SetupGcApplyResult, SetupGcPreviewPage, SetupPreparePolicy, SetupPrepareRequest,
+    SetupReconcileMissingRepairResult, SetupReconcilePreviewPage, SetupRetiredStopResult,
+    SetupTaskJobRequest, Status,
 };
 use bosn_core::parse_and_plan_compose_yaml;
 use bosn_setup::{

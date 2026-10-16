@@ -811,6 +811,8 @@ fn manifest_stack_task_plan_reuses_declared_binds_and_container_workdir() {
             task_name: "check".into(),
             deadline: Duration::from_secs(1),
             output_limit: 64,
+            clean: CleanScope::None,
+            wait: false,
         }))
         .unwrap();
     assert_eq!(plan.app.workdir.as_deref(), Some("project"));
@@ -838,6 +840,8 @@ fn manifest_app_task_plan_retains_only_a_task_from_its_selected_stack() {
         task_name: "check".into(),
         deadline: Duration::from_secs(1),
         output_limit: 64,
+        clean: CleanScope::None,
+        wait: false,
     };
     let ManifestRuntimePlan { plan, .. } = runtime
         .run(manifest_stack_task_setup_plan(&request))

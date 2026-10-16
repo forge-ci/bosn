@@ -346,6 +346,8 @@ fn manifest_app_task_is_prompt_typed_and_clears_its_durable_session() {
                 task_name: "check".into(),
                 deadline: Duration::from_secs(2),
                 output_limit: 4096,
+                clean: CleanScope::None,
+                wait: false,
             };
             let first = client
                 .submit_manifest_app_task(request.clone())
@@ -422,6 +424,8 @@ fn a_followed_app_task_is_cancelled_once_its_follower_stops_polling() {
         task_name: task.into(),
         deadline: Duration::from_secs(600),
         output_limit: 4096,
+        clean: CleanScope::None,
+        wait: false,
     };
     RuntimeBuilder::multi_thread()
         .worker_threads(2)
@@ -830,6 +834,8 @@ fn app_task(workspace: &str) -> ManifestAppTaskJobRequest {
         task_name: "act-ci".into(),
         deadline: Duration::from_secs(600),
         output_limit: 4096,
+        clean: CleanScope::None,
+        wait: false,
     }
 }
 

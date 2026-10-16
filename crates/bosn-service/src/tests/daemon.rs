@@ -917,9 +917,12 @@ const PROTOCOL_SURFACE: [&str; 6] = [
 // dispatcher and zero recoveries; an older client ignores them), so no bump.
 // #500 changed only `ci/model.rs` parsing and moved its tests out; no
 // serialized type changed.
+// #666 added request tags 30 (`task_clean`) and 31 (`task_wait`) to operation
+// 23, each defaulting to zero: an older client's request reads as no clean and
+// no wait, and an older daemon ignores the unknown tags, so no bump.
 const PROTOCOL_FINGERPRINT: (u32, &str) = (
     DAEMON_PROTOCOL,
-    "d88cd1921459d0ba68bfbbdc9fe7b0ff82bca8074ff9c6331df77f51cf31cc0a",
+    "23d23fbda9006b24540a783ac4368cb2be91809110505bd03bd273409a618c3e",
 );
 
 #[test]

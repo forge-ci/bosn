@@ -253,6 +253,10 @@ pub(crate) fn manifest_app_task_digest(request: &ManifestAppTaskJobRequest) -> S
         material.extend_from_slice(&(part.len() as u64).to_le_bytes());
         material.extend_from_slice(part);
     }
+    // #666: appended only when set, so a default request keeps its digest.
+    if request.clean != CleanScope::None || request.wait {
+        material.extend_from_slice(&[request.clean.wire_code() as u8, u8::from(request.wait)]);
+    }
     format!(
         "manifest:{}",
         kernal_api::hash::blake3_bytes(&material).to_hex()

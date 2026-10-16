@@ -19,6 +19,7 @@ the working tree.
 ```text
 bosn run --task NAME [--stack NAME] [--manifest PATH] [--state-dir STATE_DIR]
          [--deadline-ms 1..=14400000] [--output-limit 1..=67108864] [--no-ensure]
+         [--clean | --clean=all] [--wait]
 bosn run --stack NAME [--manifest PATH] [--state-dir STATE_DIR] [...]
 ```
 
@@ -29,6 +30,8 @@ bosn run --stack NAME [--manifest PATH] [--state-dir STATE_DIR] [...]
 | `--state-dir` | `$BOSN_STATE_DIR`, else `$XDG_STATE_HOME/bosn`, else `~/.local/state/bosn` (`%LOCALAPPDATA%\bosn` on Windows) |
 | `--deadline-ms` | 1 hour for the ensure, 2 hours for the task |
 | `--output-limit` | 64 MiB (the manifest maximum) |
+| `--clean`, `--clean=all` | none; `--clean` discards this checkout's stack volumes, `--clean=all` also the machine caches (#666, refused until ephemeral task containers land) |
+| `--wait` | off; waits for the task-name singleton instead of refusing (#666, refused until ephemeral task containers land) |
 
 It pings the daemon for that state directory and, when none answers, starts
 `bosn daemon serve --state-dir STATE_DIR` detached (its own process group, so
