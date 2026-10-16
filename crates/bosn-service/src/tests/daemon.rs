@@ -917,9 +917,11 @@ const PROTOCOL_SURFACE: [&str; 6] = [
 // dispatcher and zero recoveries; an older client ignores them), so no bump.
 // #500 changed only `ci/model.rs` parsing and moved its tests out; no
 // serialized type changed.
+// #659 added reply tag 71 (`owned_eager`) the same additive way as tag 70: an
+// older peer reads it as empty, so no bump.
 const PROTOCOL_FINGERPRINT: (u32, &str) = (
     DAEMON_PROTOCOL,
-    "d88cd1921459d0ba68bfbbdc9fe7b0ff82bca8074ff9c6331df77f51cf31cc0a",
+    "6821b59a03d21b6425a31dffedc59f46b0126da350542645b89940694e50691a",
 );
 
 #[test]
