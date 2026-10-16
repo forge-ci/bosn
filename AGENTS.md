@@ -58,45 +58,42 @@ living implementation spec.
     `cp310-abi3` tag and the `_native.abi3.so` / `.pyd` extension name. Keep them in
     lockstep with any change here.
 
-- **Build backend: `bosn_build_backend.py` stays; the bin cannot ride on maturin.**
-  Bosn's wheel needs **both** a PyO3 abi3 extension (`bosn._native`, used by
-  `import bosn`) **and** the `bosn-native` CLI. maturin builds one artifact kind per
-  wheel — a pyo3 extension **or** a `bindings="bin"` binary — and does **not** ship a
-  bin alongside a pyo3 extension (verified by building it: bin un-disabled → wheel
-  `scripts: []`). soldr is **not** a counterexample: soldr's wheel is `py3-none-*`,
-  binary-only, with no extension, so it can be pure `build-backend = "soldr"`. Bosn
-  cannot. So a custom PEP 517 backend that builds the CLI and stages it, then lets
-  maturin build the extension, is the correct shape — do not "simplify" it away.
-  - **The `bosn` command IS the native binary** (#262, done): the backend stages the
-    CLI into the wheel's `.data/scripts/` (installed on PATH as `bosn`) — there is no
-    `native_cli.py` launcher and no `[project.scripts]`. The Cargo bin stays
-    `bosn-native` (bosn-service already owns a `bosn` bin; a second would collide on
-    `target/<profile>/bosn`); the backend renames it to `bosn` while staging.
-  - **One OpenSSL, statically linked (#265, decided).** Linux TLS comes from
-    kernal-api's `http-client` (reqwest `default-tls`, i.e. OpenSSL; macOS uses
-    Security.framework, Windows SChannel). `crates/bosn-python` enables
-    `openssl-sys/vendored` on Linux, so the extension and the CLI each link OpenSSL
-    statically: no `bosn.libs/` OpenSSL, no `.data/scripts/` sidecars, no `$ORIGIN`
-    rpath. Both wheel verifiers reject any bundled `libssl`/`libcrypto`. An rpath into
-    `bosn.libs/` was rejected (auditwheel hash-renames the sonames and does not repair
-    scripts). rustls is the fleet's choice (soldr, zccache, fbuild) and the eventual
-    target, but needs a TLS-backend feature in kernal-api first; when it lands, drop the
-    vendored dependency (kernal-api#427). Dropping `bosn_build_backend.py` entirely still waits on
-    **soldr#3239** (native aux-bin staging).
+- **Build backend: `build-backend = "soldr"` (decided 2026-10-16).** Bosn's wheel
+  needs **both** a PyO3 abi3 extension (`bosn._native`, used by `import bosn`) **and**
+  the `bosn` CLI. maturin alone ships one artifact kind per wheel, so soldr's
+  `[tool.soldr.pep517] bundle-bins` (soldr#3244) builds bosn-service's `bosn` bin after
+  maturin writes the extension wheel, with the same profile and target, and adds it to
+  `.data/scripts/`. The custom `bosn_build_backend.py` is gone; do not bring back a
+  delegate backend.
+  - **The `bosn` command IS the native binary** (#262): it installs on PATH as `bosn`;
+    there is no Python launcher and no `[project.scripts]`. The bundled bin is
+    bosn-service's own `bosn`, so bosn-service inherits the release version
+    (`version.workspace = true`, enforced by `ci/verify_release.py`).
+  - **No OpenSSL (decided 2026-10-16, supersedes #265's vendored OpenSSL).** HTTP TLS is
+    rustls through kernal-api's `http-client-rustls` (kernal-api#427), the fleet's
+    choice (soldr, zccache, fbuild). No crate links OpenSSL or native-tls on any
+    platform, so there is nothing to vendor, repair or bundle: `[tool.maturin]
+    auditwheel = "check"` fails a wheel that would need a shared library, and both
+    wheel verifiers still reject any bundled `libssl`/`libcrypto`.
+  - **Darwin wheels pass the target as a PEP 517 setting**:
+    `uv build --wheel --config-setting target=<triple>`, with the env from
+    `soldr prepare --target`, `PYO3_CROSS_PYTHON_VERSION=3.10` and
+    `MACOSX_DEPLOYMENT_TARGET`. soldr forwards the target to both the extension and
+    the bundled CLI.
 
 - **Test install profile (#600, decided 2026-10-09): `./install` builds a `dev`-profile
-  wheel.** It exports `BOSN_WHEEL_PROFILE=dev` (unless already set) from
+  wheel.** It exports `SOLDR_PEP517_PROFILE=dev` (unless already set) from
   `ci/dev_profile.sh`, which `./lint` and `./test` source too: the variable is a uv
   cache key, so a bare `uv run` without it rebuilt the wheel in release (#503). Both the
-  `bosn-native` CLI and the extension build with Cargo's `dev` profile; the backend
-  accepts only `release` (the default) or `dev`. This is the wheel the local gate and
+  `bosn` CLI and the extension build with Cargo's `dev` profile; `[tool.maturin]
+  profile = "release"` is the default otherwise. This is the wheel the local gate and
   the `linux` lane test. The gate must check what ci.yml checks, and it still does: the
   `linux` job runs the same `./install` remotely. Release-profile wheels are built
   **only** by the `native-wheel`/Darwin lanes (full CI) and `auto-release.yml`, which run
   `uv build` without the variable and verify the result; that is where release
   optimisation is proven. Fleet precedent: soldr's own backend defaults to
   `--profile dev` for dev installs and builds release only for `soldr wheel --release`.
-  Never set `BOSN_WHEEL_PROFILE` in a release or native-wheel lane.
+  Never set `SOLDR_PEP517_PROFILE` in a release or native-wheel lane.
 
 ## Releasing (the pretag release gate)
 
@@ -198,11 +195,9 @@ The `rust` job compiles the workspace once per edit. Restructure it; never drop 
   `tests/<name>.rs` files: an edit relinks one binary per crate, not one per file. Add a
   new integration test as a module there. Run one with
   `cargo test -p <crate> --test integration -- <module>::`.
-- **bosn-python is tested in the workspace build.** Its wheel-only features (`wheel` =
-  `extension-module` + vendored OpenSSL) are not crate defaults; `[tool.maturin] features`
-  and the backend's CLI build select `wheel`. The test build selects
-  `bosn-python/embedded-python-tests` and links CPython and system OpenSSL. Do not make
-  vendored OpenSSL a default: its C build would serialise ~40 s ahead of every test build.
+- **bosn-python is tested in the workspace build.** Its wheel-only feature,
+  `extension-module`, is not a crate default; `[tool.maturin] features` selects it. The
+  test build selects `bosn-python/embedded-python-tests` and links CPython.
 - **No lane-input narrowing for the Rust lane yet.** Rust tests read `docs/` (`ci.schema.json`,
   `macos-guest.md`), `bosn.toml` and `tests/fixtures/`, so a docs or fixture exclusion is
   unsafe without the per-path input evidence GATE-007 requires.

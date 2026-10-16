@@ -44,7 +44,8 @@ def test_python_distribution_contains_only_native_boundary_modules() -> None:
 
     # The retained package file must not gain a Python process, Docker, or
     # SQLite implementation. The CLI is the native `bosn` binary shipped in the
-    # wheel's scripts tree; wheel building is checked in bosn_build_backend.
+    # wheel's scripts tree; the wheel's
+    # contents are checked by ci/verify_installed_wheel.py.
     source = "\n".join(path.read_text(encoding="utf-8") for path in PACKAGE.glob("*.py"))
     for forbidden in ("subprocess", "sqlite3", "running_process", "docker", "podman"):
         assert forbidden not in source.lower()
@@ -63,6 +64,6 @@ def test_distribution_has_no_python_runtime_lifecycle_dependencies() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert project["project"]["dependencies"] == []
     # The `bosn` command is the native binary staged into the wheel's scripts
-    # tree by bosn_build_backend, not a Python console-script entry point.
+    # tree by soldr's bundle-bins, not a Python console-script entry point.
     assert "scripts" not in project["project"]
     assert project["project"]["requires-python"] == ">=3.10"

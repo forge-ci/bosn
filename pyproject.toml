@@ -1,3 +1,12 @@
+# soldr is the PEP 517 backend (soldr's own dogfooded pattern). It builds the
+# PyO3 extension through maturin, then `[tool.soldr.pep517] bundle-bins` builds
+# the `bosn` CLI and stages it into the wheel's .data/scripts, so pip installs
+# the native binary itself as the `bosn` command (#262). The floor is the CI
+# pin; bundle-bins landed in 0.9.17 (soldr#3244).
+[build-system]
+requires = ["soldr>=0.9.32"]
+build-backend = "soldr"
+
 [project]
 name = "bosn"
 dynamic = ["version"]  # maturin reads [workspace.package].version from Cargo.toml
@@ -17,29 +26,15 @@ dependencies = []
 Homepage = "https://github.com/zackees/bosn"
 
 # No [project.scripts]: the `bosn` command is the native binary itself, staged
-# into the wheel's .data/scripts by bosn_build_backend (see AGENTS.md, #262).
+# into the wheel's .data/scripts by soldr's bundle-bins (see AGENTS.md, #262).
 
 [dependency-groups]
 dev = [
-    "maturin>=1.15,<2",
     "pyyaml==6.0.2",
     "pytest>=8.0",
     "ruff>=0.6",
     "pyright>=1.1.380",
 ]
-
-# Target state is `build-backend = "soldr"` (soldr's own dogfooded pattern), but
-# soldr's native build has no hook to build and bundle Bosn's separate
-# `bosn-native` CLI binary into the wheel — only the maturin extension. Until
-# soldr grows auxiliary-binary staging (tracked in zackees/soldr#3239),
-# bosn_build_backend stays the PEP 517 backend: it builds and stages the CLI,
-# then delegates the extension build to maturin.
-[build-system]
-# patchelf comes from PyPI rather than the OS (#600): maturin's Linux wheel
-# repair needs it, and no lane has to apt-get it.
-requires = ["maturin>=1.15,<2", "patchelf>=0.17; sys_platform == 'linux'"]
-build-backend = "bosn_build_backend"
-backend-path = ["."]
 
 [tool.uv]
 # Native source and backend changes must invalidate the installed wheel too.
@@ -50,15 +45,13 @@ cache-keys = [
     { file = "rust-toolchain.toml" },
     { file = ".cargo/config" },
     { file = ".cargo/config.toml" },
-    { file = "bosn_build_backend.py" },
     { file = "README.md" },
     { file = "LICENSE" },
     { file = "crates/**/Cargo.toml" },
     { file = "crates/**/*.rs" },
     { file = "crates/**/*.json" },
     { file = "src/bosn/**/*.py" },
-    { env = "BOSN_WHEEL_TARGET" },
-    { env = "BOSN_WHEEL_PROFILE" },
+    { env = "SOLDR_PEP517_PROFILE" },
     { env = "CARGO_BUILD_TARGET" },
     { env = "RUSTUP_TOOLCHAIN" },
     { env = "MACOSX_DEPLOYMENT_TARGET" },
@@ -68,17 +61,25 @@ cache-keys = [
 
 [tool.maturin]
 manifest-path = "crates/bosn-python/Cargo.toml"
-# The wheel-only features (extension module, vendored OpenSSL) are not crate
-# defaults, so the workspace test build links CPython and system OpenSSL (bosn#503).
-features = ["wheel"]
+# Not a crate default, so the workspace test build links CPython (bosn#503).
+features = ["extension-module"]
 module-name = "bosn._native"
 python-source = "src"
-data = ".bosn-build/wheel-data"
-targets = [
-    { name = "bosn_native", kind = "cdylib" },
-]
-include = [
-    { path = "bosn_build_backend.py", format = "sdist" },
+# Release unless the caller asks otherwise: ./install exports
+# SOLDR_PEP517_PROFILE=dev (ci/dev_profile.sh), and soldr builds the bundled
+# CLI with the same profile as the extension.
+profile = "release"
+# A manylinux tag PyPI accepts, never a bare linux_x86_64 wheel.
+compatibility = "pypi"
+# Fail instead of repairing: TLS is rustls, so neither the extension nor the CLI
+# links OpenSSL, and a wheel that needs a vendored shared library is a bug.
+auditwheel = "check"
+
+[tool.soldr.pep517]
+# bosn-service's `bosn` bin is the CLI; soldr builds it after the extension and
+# adds it to the wheel's scripts, so it installs on PATH as `bosn`.
+bundle-bins = [
+    { bin = "bosn", package = "bosn-service" },
 ]
 
 [tool.ruff]

@@ -8,7 +8,8 @@
 The version is written in one place: `[workspace.package].version` in the root
 Cargo.toml. Everything else derives from it:
 
-  - `bosn` (crates.io) and `bosn-python` inherit it (`version.workspace = true`);
+  - `bosn` (crates.io), `bosn-python` and `bosn-service` (whose `bosn` bin is the
+    wheel's CLI) inherit it (`version.workspace = true`);
   - the PyPI wheel reads it through maturin (`dynamic = ["version"]`);
   - `bosn.__version__` is the loaded extension's own version;
   - uv.lock records the project as dynamic, so it never changes on a bump.

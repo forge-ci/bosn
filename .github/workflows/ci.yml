@@ -362,9 +362,9 @@ jobs:
           toolchain: "1.95.0"
           prebuild-deps: none
 
-      # No OpenSSL bootstrap on Windows: kernal-api's http-client uses reqwest
-      # default-tls, which is native-tls/SChannel on MSVC, so openssl-sys is not
-      # in the Windows graph (soldr#3231). ci/lint_no_vcpkg_bootstrap.py guards it.
+      # No OpenSSL bootstrap on Windows: kernal-api's http-client-rustls uses
+      # rustls, so openssl-sys is in no graph (soldr#3231, kernal-api#427).
+      # ci/lint_no_vcpkg_bootstrap.py guards it.
       # This matrix intentionally has no Docker setup or Docker invocation.
       # The Linux job above remains the dedicated Docker integration lane.
       - name: Build platform wheel
@@ -466,10 +466,9 @@ jobs:
       - name: Build Darwin wheel on Linux
         if: needs.select-tier.outputs.full == 'true'
         env:
-          BOSN_WHEEL_TARGET: ${{ matrix.target }}
           PYO3_CROSS_PYTHON_VERSION: "3.10"
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
-        run: uv build --wheel --out-dir dist
+        run: uv build --wheel --out-dir dist --config-setting target="${{ matrix.target }}"
 
       - name: Verify Darwin wheel statically on Linux
         if: needs.select-tier.outputs.full == 'true'

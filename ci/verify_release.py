@@ -44,13 +44,18 @@ def release_version(root: Path) -> str:
     return version
 
 
+# The crates whose version ships: `bosn` on crates.io, `bosn-python` as the
+# wheel's extension, and `bosn-service`, whose `bosn` bin is the wheel's CLI.
+SHIPPED_CRATES = ("bosn", "bosn-python", "bosn-service")
+
+
 def single_source_errors(root: Path) -> list[str]:
     """Everything that ships must derive the version, never write its own copy.
 
     A second copy is what a bump forgets; `./bump` rewrites only the workspace line.
     """
     errors: list[str] = []
-    for crate in ("bosn", "bosn-python"):
+    for crate in SHIPPED_CRATES:
         path = root / "crates" / crate / "Cargo.toml"
         package = tomllib.loads(path.read_text(encoding="utf-8"))["package"]
         if package.get("version") != {"workspace": True}:

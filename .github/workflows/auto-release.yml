@@ -217,10 +217,9 @@ jobs:
 
       - name: Build Darwin wheel on Linux
         env:
-          BOSN_WHEEL_TARGET: ${{ matrix.target }}
           PYO3_CROSS_PYTHON_VERSION: "3.10"
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
-        run: uv build --wheel --out-dir dist
+        run: uv build --wheel --out-dir dist --config-setting target="${{ matrix.target }}"
 
       - name: Verify Darwin wheel statically on Linux
         run: >-
