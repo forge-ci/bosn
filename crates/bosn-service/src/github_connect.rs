@@ -219,7 +219,7 @@ fn serve_client_tracked(
         let Ok(tls) = ca.acceptor.accept(writer) else {
             return;
         };
-        let _ = serve_intercepted(tls, inner);
+        let _ = serve_intercepted(tls, inner, connections);
     } else {
         let Some(upstream) = (host.as_str(), port)
             .to_socket_addrs()
@@ -277,7 +277,11 @@ fn relayed(name: &str) -> bool {
 }
 
 /// Relay every request of one intercepted TLS session to the inner proxy.
-fn serve_intercepted<S: Read + Write>(tls: S, inner: &Inner) -> io::Result<()> {
+fn serve_intercepted<S: Read + Write>(
+    tls: S,
+    inner: &Inner,
+    connections: &Connections,
+) -> io::Result<()> {
     let mut client = BufReader::new(tls);
     loop {
         let Some(request) = http1::read_head(&mut client)? else {
@@ -310,7 +314,9 @@ fn serve_intercepted<S: Read + Write>(tls: S, inner: &Inner) -> io::Result<()> {
         ];
         headers.extend(request.headers.iter().filter(|(k, _)| relayed(k)).cloned());
         let mut upstream = TcpStream::connect_timeout(&inner.addr, Duration::from_secs(10))?;
+        let _upstream_connection = connections.track(&upstream)?;
         upstream.set_read_timeout(Some(IO_TIMEOUT))?;
+        upstream.set_write_timeout(Some(IO_TIMEOUT))?;
         upstream.write_all(&http1::render_head(
             &format!("{method} {}{target} HTTP/1.1", inner.prefix),
             &headers,
