@@ -290,6 +290,19 @@ mod tests {
     }
 
     #[test]
+    fn oversized_chunks_are_rejected_before_reading_payload() {
+        for (wire, limit, consumed) in [
+            (&b"100000000\r\npayload"[..], 4, 11),
+            (&b"2\r\nab\r\n3\r\npayload"[..], 4, 10),
+        ] {
+            let mut reader = std::io::Cursor::new(wire);
+            let error = read_body(&mut reader, BodyLen::Chunked, limit).unwrap_err();
+            assert_eq!(error.to_string(), "body too large");
+            assert_eq!(reader.position(), consumed, "payload must remain unread");
+        }
+    }
+
+    #[test]
     fn response_lengths_follow_rfc_9112() {
         let head = |start: &str, headers: &[(&str, &str)]| Head {
             start: start.into(),
