@@ -435,3 +435,57 @@ fn shutdown_closes_a_blind_tunnel_while_upstream_remains_open() {
         "shutdown must close both tunnel directions"
     );
 }
+
+#[test]
+fn shutdown_closes_an_intercepted_request_waiting_for_inner_response() {
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let ca = Arc::new(InterceptCa::mint(INTERCEPTED_HOST).unwrap());
+    let front = Arc::new(Front::new(
+        ca.clone(),
+        Inner {
+            addr: upstream.local_addr().unwrap(),
+            prefix: "/nonce".into(),
+        },
+    ));
+    let (done, finished) = std::sync::mpsc::channel();
+    let serving = front.clone();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        serving.serve_client(stream, &|_| {});
+        let _ = done.send(());
+    });
+    let mut client = TcpStream::connect(addr).unwrap();
+    client
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    client
+        .write_all(b"CONNECT api.github.com:443 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let mut established = [0; 39];
+    client.read_exact(&mut established).unwrap();
+    let mut connector = SslConnector::builder(SslMethod::tls_client()).unwrap();
+    connector
+        .cert_store_mut()
+        .add_cert(X509::from_pem(ca.ca_pem().as_bytes()).unwrap())
+        .unwrap();
+    let mut tls = connector.build().connect(INTERCEPTED_HOST, client).unwrap();
+    tls.write_all(b"GET /repos/o/r/actions/caches HTTP/1.1\r\nHost: api.github.com\r\n\r\n")
+        .unwrap();
+    let (remote, _) = upstream.accept().unwrap();
+    remote
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut reader = BufReader::new(remote);
+    assert!(http1::read_head(&mut reader).unwrap().is_some());
+    front.shutdown();
+    let stopped = finished.recv_timeout(std::time::Duration::from_secs(2));
+    // Release a broken implementation after observing the bounded shutdown.
+    let _ = reader.get_ref().shutdown(std::net::Shutdown::Both);
+    let _ = tls.get_ref().shutdown(std::net::Shutdown::Both);
+    assert!(
+        stopped.is_ok(),
+        "shutdown must close the inner response socket"
+    );
+}
