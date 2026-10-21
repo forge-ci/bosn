@@ -28,8 +28,10 @@ async fn fake_github(seen: Seen) -> (String, async_engine::Task<io::Result<()>>)
     .await
     .unwrap();
     let port = server.local_addr().unwrap().port();
+    let next_page = format!("http://127.0.0.1:{port}/repos/o/r/actions/caches?page=2");
     let task = async_engine::launch(server.serve(move |request| {
         let seen = seen.clone();
+        let next_page = next_page.clone();
         async move {
             let auth = request
                 .header("authorization")
@@ -49,10 +51,17 @@ async fn fake_github(seen: Seen) -> (String, async_engine::Task<io::Result<()>>)
             } else {
                 200
             };
-            http_server::Response::new(status, body)
+            let response = http_server::Response::new(status, body)
                 .unwrap()
                 .with_header("content-type", "application/json")
-                .unwrap()
+                .unwrap();
+            if request.target().ends_with("?page=1") {
+                response
+                    .with_header("link", &format!("<{next_page}>; rel=\"next\""))
+                    .unwrap()
+            } else {
+                response
+            }
         }
     }));
     (format!("http://127.0.0.1:{port}"), task)
@@ -74,7 +83,16 @@ fn front(ca: Arc<InterceptCa>, inner: Inner, logs: async_engine::Sender<String>)
 
 /// CONNECT through the front, then TLS to `api.github.com`, trusting only
 /// the run's CA, and send one request. Returns (status line, body).
-fn https_call(mut stream: TcpStream, ca_pem: &str, request: &str) -> (String, String) {
+fn https_call(stream: TcpStream, ca_pem: &str, request: &str) -> (String, String) {
+    let (status, body, _) = https_call_with_link(stream, ca_pem, request);
+    (status, body)
+}
+
+fn https_call_with_link(
+    mut stream: TcpStream,
+    ca_pem: &str,
+    request: &str,
+) -> (String, String, Option<String>) {
     stream
         .write_all(b"CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n\r\n")
         .unwrap();
@@ -96,11 +114,15 @@ fn https_call(mut stream: TcpStream, ca_pem: &str, request: &str) -> (String, St
     let mut status = String::new();
     reader.read_line(&mut status).unwrap();
     let mut length = 0usize;
+    let mut link = None;
     loop {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         if line == "\r\n" {
             break;
+        }
+        if line.to_ascii_lowercase().starts_with("link:") {
+            link = Some(line[5..].trim().to_owned());
         }
         if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
             length = v.trim().parse().unwrap();
@@ -111,6 +133,7 @@ fn https_call(mut stream: TcpStream, ca_pem: &str, request: &str) -> (String, St
     (
         status.trim().to_owned(),
         String::from_utf8_lossy(&body).into_owned(),
+        link,
     )
 }
 
@@ -193,6 +216,36 @@ fn runtime() -> async_engine::Runtime {
         .enable_all()
         .build()
         .unwrap()
+}
+
+#[test]
+fn pagination_links_stay_reachable_through_the_connect_front() {
+    runtime().run(async {
+        let rig = rig(GithubWrites::Off).await;
+        let fake = rig.fake.secret_value().to_owned();
+        let stream = front(rig.ca.clone(), rig.inner.clone(), rig.logs.clone());
+        let pem = rig.ca.ca_pem().to_owned();
+        let request = get("/repos/o/r/actions/caches?page=1", &fake);
+        let (status, body, link) =
+            async_engine::launch_blocking(move || https_call_with_link(stream, &pem, &request))
+                .await
+                .unwrap();
+        assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+        let link = link.expect("first page provides a next page");
+        let next = link.split(['<', '>']).nth(1).unwrap();
+        let path = next
+            .strip_prefix("https://api.github.com")
+            .expect("container pagination must use GitHub through its HTTPS proxy");
+        let (status, body) = rig.call(get(path, &fake)).await;
+        assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+        let seen = rig.seen();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].1, "/repos/o/r/actions/caches?page=2");
+        assert!(
+            seen.iter()
+                .all(|request| request.2.as_deref() == Some(format!("Bearer {REAL}").as_str()))
+        );
+    });
 }
 
 #[test]
