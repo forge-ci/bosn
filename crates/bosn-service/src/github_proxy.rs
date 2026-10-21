@@ -601,9 +601,16 @@ fn build_response(
         return json_error(502, "upstream returned an unrelayable response");
     };
     for (name, value) in headers {
-        // Pagination links point back through this proxy.
+        // CI clients reach api.github.com through their HTTPS proxy; the
+        // daemon's loopback listener is not reachable inside job containers.
+        // Direct task clients instead use the exposed proxy base URL.
         let value = if *name == "link" {
-            value.replace(&state.upstream, &state.base_url)
+            let base = if state.policy.is_some() {
+                GITHUB_API_UPSTREAM
+            } else {
+                &state.base_url
+            };
+            value.replace(&state.upstream, base)
         } else {
             value.clone()
         };

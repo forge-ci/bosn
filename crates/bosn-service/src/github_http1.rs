@@ -222,18 +222,22 @@ fn copy_chunked(
                 }
             }
         }
-        let mut chunk = Vec::new();
-        reader.take(size).read_to_end(&mut chunk)?;
-        if chunk.len() as u64 != size {
-            return Err(invalid("stream ended inside a chunk"));
-        }
         if let Some((out, limit)) = decoded.as_mut() {
-            if out.len() + chunk.len() > *limit {
+            // Check the declared size before reading or allocating payload.
+            if size > limit.saturating_sub(out.len()) as u64 {
                 return Err(invalid("body too large"));
             }
-            out.extend_from_slice(&chunk);
+            let start = out.len();
+            reader.take(size).read_to_end(out)?;
+            if (out.len() - start) as u64 != size {
+                return Err(invalid("stream ended inside a chunk"));
+            }
+            writer.write_all(&out[start..])?;
+        } else if io::copy(&mut reader.take(size), writer)? != size {
+            // Response bodies stream through a bounded buffer, even when a
+            // peer declares a chunk larger than available memory.
+            return Err(invalid("stream ended inside a chunk"));
         }
-        writer.write_all(&chunk)?;
         let mut crlf = [0u8; 2];
         reader.read_exact(&mut crlf)?;
         if &crlf != b"\r\n" {
