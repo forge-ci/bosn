@@ -391,3 +391,47 @@ fn the_run_ca_is_a_constrained_ca_and_the_leaf_names_api_github_com() {
         InterceptCa::mint(INTERCEPTED_HOST).unwrap().ca_pem()
     );
 }
+
+#[test]
+fn shutdown_closes_a_blind_tunnel_while_upstream_remains_open() {
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let upstream_addr = upstream.local_addr().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let front = Arc::new(Front::new(
+        Arc::new(InterceptCa::mint(INTERCEPTED_HOST).unwrap()),
+        Inner {
+            addr,
+            prefix: "/unused".into(),
+        },
+    ));
+    let (done, finished) = std::sync::mpsc::channel();
+    let serving = front.clone();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        serving.serve_client(stream, &|_| {});
+        let _ = done.send(());
+    });
+    let mut client = TcpStream::connect(addr).unwrap();
+    client
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        client,
+        "CONNECT {upstream_addr} HTTP/1.1\r\nHost: {upstream_addr}\r\n\r\n"
+    )
+    .unwrap();
+    let (remote, _) = upstream.accept().unwrap();
+    let mut established = [0; 39];
+    client.read_exact(&mut established).unwrap();
+    assert!(String::from_utf8_lossy(&established).starts_with("HTTP/1.1 200"));
+    front.shutdown();
+    let stopped = finished.recv_timeout(std::time::Duration::from_secs(2));
+    // Unblock a broken implementation too, so RED does not leak its worker.
+    let _ = remote.shutdown(std::net::Shutdown::Both);
+    let _ = client.shutdown(std::net::Shutdown::Both);
+    assert!(
+        stopped.is_ok(),
+        "shutdown must close both tunnel directions"
+    );
+}

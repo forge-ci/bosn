@@ -385,6 +385,20 @@ pub struct Front {
     pub inner: Inner,
 }
 
+impl Front {
+    #[must_use]
+    pub fn new(ca: Arc<InterceptCa>, inner: Inner) -> Self {
+        Self { ca, inner }
+    }
+
+    pub fn serve_client(&self, stream: TcpStream, log: &dyn Fn(String)) {
+        serve_client(stream, &self.ca, &self.inner, log);
+    }
+
+    /// Stop active connections before waiting for relay workers.
+    pub fn shutdown(&self) {}
+}
+
 #[cfg(test)]
 #[path = "github_connect_tests.rs"]
 mod tests;
