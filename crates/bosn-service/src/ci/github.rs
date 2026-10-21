@@ -71,6 +71,14 @@ mod imp {
         relay: Mutex<Option<(RelayPool, String)>>,
     }
 
+    impl Drop for RunGithub {
+        fn drop(&mut self) {
+            // Fields drop after this body. Interrupt upstream reads before
+            // RelayPool's destructor joins the connection workers.
+            self.front.shutdown();
+        }
+    }
+
     impl std::fmt::Debug for RunGithub {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.debug_struct("RunGithub")
@@ -140,10 +148,7 @@ mod imp {
                 source,
                 writes,
                 _api: api,
-                front: Arc::new(Front {
-                    ca: Arc::new(ca),
-                    inner: Inner { addr, prefix },
-                }),
+                front: Arc::new(Front::new(Arc::new(ca), Inner { addr, prefix })),
                 logs,
                 log_rx: Mutex::new(Some(log_rx)),
                 hello,
@@ -211,7 +216,7 @@ mod imp {
                 let log = |line: String| {
                     let _ = logs.try_send(line);
                 };
-                crate::github_connect::serve_client(stream, &front.ca, &front.inner, &log);
+                front.serve_client(stream, &log);
             });
             let pool =
                 RelayPool::start(SocketAddr::new(ip, channel_port), self.hello.clone(), serve);
@@ -229,6 +234,7 @@ mod imp {
             backend: &dyn ActEngineBackend,
             engine: &str,
         ) -> GithubResult<()> {
+            self.front.shutdown();
             let Some((pool, dir)) = self.relay.lock().ok().and_then(|mut r| r.take()) else {
                 return Ok(());
             };

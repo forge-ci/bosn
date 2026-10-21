@@ -14,7 +14,7 @@
 
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openssl::asn1::Asn1Time;
@@ -166,6 +166,19 @@ pub struct Inner {
 /// either the intercepted TLS session or a blind tunnel. Errors only end
 /// this connection. `log` receives one line per refused CONNECT.
 pub fn serve_client(stream: TcpStream, ca: &InterceptCa, inner: &Inner, log: &dyn Fn(String)) {
+    serve_client_tracked(stream, ca, inner, log, &Connections::default());
+}
+
+fn serve_client_tracked(
+    stream: TcpStream,
+    ca: &InterceptCa,
+    inner: &Inner,
+    log: &dyn Fn(String),
+    connections: &Connections,
+) {
+    let Ok(_client_connection) = connections.track(&stream) else {
+        return;
+    };
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let Ok(mut reader) = stream.try_clone().map(BufReader::new) else {
@@ -218,7 +231,13 @@ pub fn serve_client(stream: TcpStream, ca: &InterceptCa, inner: &Inner, log: &dy
             let _ = writer.write_all(b"HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\n\r\n");
             return;
         };
-        if writer.write_all(ok).is_err() {
+        let Ok(_upstream_connection) = connections.track(&upstream) else {
+            return;
+        };
+        if upstream.set_read_timeout(Some(IO_TIMEOUT)).is_err()
+            || upstream.set_write_timeout(Some(IO_TIMEOUT)).is_err()
+            || writer.write_all(ok).is_err()
+        {
             return;
         }
         tunnel(writer, upstream);
@@ -379,24 +398,92 @@ fn exchange<S: Read + Write>(mut stream: S, head: &[u8]) -> io::Result<http1::Re
     Ok((status, response.headers, body))
 }
 
+/// Socket clones used only to interrupt active connections on cancellation.
+#[derive(Default)]
+struct Connections {
+    state: Mutex<ConnectionState>,
+}
+
+#[derive(Default)]
+struct ConnectionState {
+    closed: bool,
+    next_id: u64,
+    sockets: Vec<(u64, TcpStream)>,
+}
+
+struct ConnectionGuard<'a> {
+    connections: &'a Connections,
+    id: u64,
+}
+
+impl Connections {
+    fn track(&self, stream: &TcpStream) -> io::Result<ConnectionGuard<'_>> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("connection lock poisoned"))?;
+        if state.closed {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "proxy stopped",
+            ));
+        }
+        let socket = stream.try_clone()?;
+        let id = state.next_id;
+        state.next_id += 1;
+        state.sockets.push((id, socket));
+        Ok(ConnectionGuard {
+            connections: self,
+            id,
+        })
+    }
+
+    fn shutdown(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            // Registration and shutdown share the lock: a connection racing
+            // cancellation cannot escape the set that is closed here.
+            state.closed = true;
+            for (_, socket) in &state.sockets {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+        }
+    }
+}
+
+impl Drop for ConnectionGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.connections.state.lock() {
+            state.sockets.retain(|(id, _)| *id != self.id);
+        }
+    }
+}
+
 /// Shared by the relay workers of one run.
 pub struct Front {
     pub ca: Arc<InterceptCa>,
     pub inner: Inner,
+    connections: Connections,
 }
 
 impl Front {
     #[must_use]
     pub fn new(ca: Arc<InterceptCa>, inner: Inner) -> Self {
-        Self { ca, inner }
+        Self {
+            ca,
+            inner,
+            connections: Connections::default(),
+        }
     }
 
     pub fn serve_client(&self, stream: TcpStream, log: &dyn Fn(String)) {
-        serve_client(stream, &self.ca, &self.inner, log);
+        serve_client_tracked(stream, &self.ca, &self.inner, log, &self.connections);
     }
 
-    /// Stop active connections before waiting for relay workers.
-    pub fn shutdown(&self) {}
+    /// Close both directions before a caller waits for relay workers. Normal
+    /// tunnels retain TCP half-close semantics until cancellation occurs.
+    pub fn shutdown(&self) {
+        self.connections.shutdown();
+    }
 }
 
 #[cfg(test)]
