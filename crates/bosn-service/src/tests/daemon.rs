@@ -930,11 +930,13 @@ const PROTOCOL_SURFACE: [&str; 6] = [
 // #675 adds optional cancel_requested_at to run records and status events.
 // Older peers ignore the additive field; running stays the wire state until
 // teardown completes, so no protocol bump is required.
-// #650 adds an optional github_proxy request/run field. Preserve this opt-in
-// when updating the protocol surface alongside the current client ownership.
+// #650 adds github_proxy to CI submit requests. Protocol-2 daemons reject
+// this field (deny_unknown_fields), so new clients speak protocol 3 and fail
+// at the version pre-flight rather than losing the opt-in. The new daemon
+// still serves protocol 2: old clients omit it and it defaults to no proxy.
 const PROTOCOL_FINGERPRINT: (u32, &str) = (
     DAEMON_PROTOCOL,
-    "86a0486fc5ff67ead8b7e336f8fff18f618128d269608ded0242fa920fd3ed82",
+    "b8c7ece0849550f5f9f65456bf535970684c1ae1f465db5605680b52f1167556",
 );
 
 #[test]
