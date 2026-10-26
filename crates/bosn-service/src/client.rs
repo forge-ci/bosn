@@ -9,6 +9,16 @@ pub struct Client {
 }
 /// Reply deadline for [`Client::managed_retention`]: a whole read-and-reclaim pass.
 const MANAGED_RETENTION_DEADLINE: Duration = Duration::from_secs(600);
+/// Reply deadline for [`Client::unmanaged_gc_apply`].
+///
+/// The daemon re-derives the full census (and performs the removals) before it
+/// touches anything, which on a loaded host takes far longer than the 3 s
+/// `IO_DEADLINE` [`Client::call`] uses — the exact situation #545 gave
+/// `managed_retention` its own deadline for. With the default deadline this
+/// operation timed out every time on such a host and reported "daemon
+/// unavailable or request failed" while the daemon went on to finish the pass
+/// the client had already abandoned.
+const UNMANAGED_APPLY_DEADLINE: Duration = Duration::from_secs(600);
 
 impl Client {
     pub fn for_state(state: impl AsRef<Path>) -> Result<Self, Error> {
@@ -142,12 +152,15 @@ impl Client {
             return Err(Error::Protocol("unmanaged apply requires confirmation"));
         }
         match self
-            .call(Request {
-                gc_confirm: true,
-                unmanaged_include: include,
-                unmanaged_ttl_seconds: ttl_seconds,
-                ..Request::operation(35)
-            })
+            .call_within(
+                Request {
+                    gc_confirm: true,
+                    unmanaged_include: include,
+                    unmanaged_ttl_seconds: ttl_seconds,
+                    ..Request::operation(35)
+                },
+                UNMANAGED_APPLY_DEADLINE,
+            )
             .await?
         {
             Reply::UnmanagedApply(v) => Ok(v),
