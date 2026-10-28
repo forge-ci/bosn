@@ -106,6 +106,8 @@ fn pending_tool_recovery_prevents_idle_handoff_and_survives_reopen() {
             .unwrap()
             .expect("pending recovery must block handoff");
         assert!(reason.contains(run));
+        assert!(reason.contains("reservation expires in"), "{reason}");
+        assert!(reason.contains("cleanup may take longer"), "{reason}");
         drop(actor);
         task.await.unwrap();
     });

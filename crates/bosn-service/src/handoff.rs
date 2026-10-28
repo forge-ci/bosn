@@ -115,8 +115,22 @@ pub(crate) fn recovery_reason(
     registry: &bosn_registry::Registry,
 ) -> Result<Option<String>, bosn_registry::Error> {
     if let Some(record) = registry.pending_tool_recoveries(None, 1)?.items.first() {
+        let intent = record
+            .tool_recovery
+            .as_ref()
+            .ok_or(bosn_registry::Error::BadRow(
+                "pending recovery intent missing",
+            ))?;
+        let remaining = intent
+            .expires_at_seconds
+            .saturating_sub(time::OffsetDateTime::now_utc().unix_timestamp());
+        let timing = if remaining > 0 {
+            format!("reservation expires in {remaining} seconds")
+        } else {
+            "reservation has expired".to_owned()
+        };
         return Ok(Some(format!(
-            "tool recovery pending for engine {}; inspect daemon recovery logs and preserve its source volume",
+            "tool recovery pending for engine {}; {timing}; cleanup may take longer; inspect daemon recovery logs and preserve its source volume",
             record.intent.run_id
         )));
     }
