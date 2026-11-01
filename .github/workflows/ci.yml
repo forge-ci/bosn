@@ -663,7 +663,7 @@ jobs:
   # it by path (select-tier's `widget`); `ci-widget` forces it. Required check.
   widget:
     name: Desktop widget (Linux, WebKitGTK)
-    if: ${{ !cancelled() && github.event_name != 'push' && (needs.select-tier.outputs.widget == 'true' || contains(github.event_pull_request.labels.*.name, 'ci-widget')) }}
+    if: ${{ !cancelled() && github.event_name != 'push' && (needs.select-tier.outputs.widget == 'true' || contains(github.event.pull_request.labels.*.name, 'ci-widget')) }}
     needs: [select-tier]
     runs-on: ubuntu-latest
     steps:
