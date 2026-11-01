@@ -5,7 +5,9 @@ explicit new decision, not by inference.
 
 ## CI and release gate (staged rollout)
 
-Ordinary PRs and `main` pushes run minimal CI; the literal `ci-test` PR label
+Ordinary PRs and `main` pushes run minimal CI; a nightly `schedule` runs the
+full tier on `main`'s head (`CI nightly full <SHA>`: drift detection between
+releases, not release proof). The literal `ci-test` PR label
 adds Linux lint, unit, and Docker tests. The literal `ci-full` PR label runs the
 full platform matrix, including hosted Intel and Apple Silicon macOS smoke
 checks. One path rule sits beside the labels: a PR or `main` push that changes

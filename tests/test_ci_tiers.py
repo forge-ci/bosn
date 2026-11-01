@@ -157,6 +157,8 @@ def test_manual_and_main_tiers() -> None:
     assert select_ci_tier.select("merge_group", queued) == "minimal"
     assert select_ci_tier.diff_base("merge_group", queued) == "b" * 40
     assert select_ci_tier.select("workflow_dispatch", {}, "full", "a" * 40) == "full"
+    assert select_ci_tier.select("schedule", {}) == "full"
+    assert "schedule" in CI[True]
     with pytest.raises(ValueError, match="40-character"):
         select_ci_tier.select("workflow_dispatch", {}, "full", "not-a-sha")
 
