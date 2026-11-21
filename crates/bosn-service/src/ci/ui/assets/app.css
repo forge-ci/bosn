@@ -54,3 +54,26 @@ pre.log { margin: 4px 0 8px 28px; padding: 6px 0; max-height: 60vh; overflow: au
 .full-log > details > summary { cursor: pointer; padding: 4px 0; }
 .failure-box { border-left: 3px solid var(--fail); padding: 4px 10px; margin: 8px 0; }
 button.confirming { border-color: var(--fail); color: var(--fail); }
+/* Terminal colours 0-15 in log lines (ansiSegments in app.js), legible on both themes. */
+.log-line {
+  --a0: #3b4252; --a1: #b3261e; --a2: #1b7f3b; --a3: #8a6100; --a4: #1f57c3; --a5: #9a2fa3; --a6: #0f7a84; --a7: #5e6a7d;
+  --a8: #6b7486; --a9: #d7333f; --a10: #208a45; --a11: #9e7400; --a12: #2f6be0; --a13: #b13cbc; --a14: #11909b; --a15: #18243b;
+}
+@media (prefers-color-scheme: dark) {
+  .log-line {
+    --a0: #5c6679; --a1: #ff7b84; --a2: #6ad7a3; --a3: #efc46a; --a4: #87adff; --a5: #e19cf0; --a6: #6fd5de; --a7: #c5cfdf;
+    --a8: #8291aa; --a9: #ff9ea5; --a10: #8de8bb; --a11: #ffd88a; --a12: #a9c4ff; --a13: #edb8f6; --a14: #96e6ed; --a15: #ffffff;
+  }
+}
+.ansi-fg-0 { color: var(--a0); } .ansi-fg-1 { color: var(--a1); } .ansi-fg-2 { color: var(--a2); } .ansi-fg-3 { color: var(--a3); }
+.ansi-fg-4 { color: var(--a4); } .ansi-fg-5 { color: var(--a5); } .ansi-fg-6 { color: var(--a6); } .ansi-fg-7 { color: var(--a7); }
+.ansi-fg-8 { color: var(--a8); } .ansi-fg-9 { color: var(--a9); } .ansi-fg-10 { color: var(--a10); } .ansi-fg-11 { color: var(--a11); }
+.ansi-fg-12 { color: var(--a12); } .ansi-fg-13 { color: var(--a13); } .ansi-fg-14 { color: var(--a14); } .ansi-fg-15 { color: var(--a15); }
+.ansi-bg-0 { background: var(--a0); } .ansi-bg-1 { background: var(--a1); } .ansi-bg-2 { background: var(--a2); } .ansi-bg-3 { background: var(--a3); }
+.ansi-bg-4 { background: var(--a4); } .ansi-bg-5 { background: var(--a5); } .ansi-bg-6 { background: var(--a6); } .ansi-bg-7 { background: var(--a7); }
+.ansi-bg-8 { background: var(--a8); } .ansi-bg-9 { background: var(--a9); } .ansi-bg-10 { background: var(--a10); } .ansi-bg-11 { background: var(--a11); }
+.ansi-bg-12 { background: var(--a12); } .ansi-bg-13 { background: var(--a13); } .ansi-bg-14 { background: var(--a14); } .ansi-bg-15 { background: var(--a15); }
+.ansi-bold { font-weight: 700; } .ansi-dim { opacity: .7; } .ansi-italic { font-style: italic; }
+.ansi-underline { text-decoration: underline; } .ansi-strike { text-decoration: line-through; }
+.ansi-underline.ansi-strike { text-decoration: underline line-through; }
+.ansi-inverse { color: var(--panel); background: var(--fg); }

@@ -128,3 +128,27 @@ fn line_buffer_splits_and_bounds_lines() {
     assert_eq!(b.drain_lines(), []);
     assert_eq!(b.finish(), [Whole("next".into())]);
 }
+
+#[test]
+fn line_buffer_decodes_utf8_and_falls_back_to_windows_1252() {
+    use lines::Line::{Truncated, Whole};
+    let mut b = LineBuffer::default();
+    // UTF-8 (with ANSI colour) is kept exactly.
+    b.push("\u{1b}[32;1mPASS\u{1b}[0m ✓ é\r\n".as_bytes());
+    assert_eq!(
+        b.drain_lines(),
+        [Whole("\u{1b}[32;1mPASS\u{1b}[0m ✓ é\r".into())]
+    );
+    // A Windows code page 1252 line (a tool writing in the ANSI code page) is decoded,
+    // not replaced with U+FFFD; valid UTF-8 in the same line is kept.
+    b.push(b"caf\xe9 \x93quoted\x94 \x80 \xa0| \xe2\x9c\x93\n");
+    assert_eq!(b.drain_lines(), [Whole("café “quoted” € \u{a0}| ✓".into())]);
+    // A UTF-8 character split by the line bound is dropped, never mis-decoded.
+    let mut long = vec![b'x'; MAX_LINE - 1];
+    long.extend_from_slice("é tail".as_bytes());
+    b.push(&long);
+    let cut = b.drain_lines();
+    assert!(
+        matches!(&cut[..], [Truncated(text)] if text.len() == MAX_LINE - 1 && text.bytes().all(|c| c == b'x'))
+    );
+}

@@ -38,7 +38,8 @@ class Node {
   }
   get scrollHeight() { return this.nodes.length * 20; }
   append(...nodes) {
-    for (const node of nodes) {
+    for (let node of nodes) {
+      if (typeof node === 'string') node = new Node('#text', node);
       if (node.nodeName === '#fragment') this.append(...[...node.nodes]);
       else { this.nodes.push(node); node.parent = this; }
     }
@@ -65,7 +66,7 @@ let pageSize = 1000;
 const context = vm.createContext({
   Node: { TEXT_NODE: 3 }, URLSearchParams, WeakMap, console,
   document: { createDocumentFragment: () => new Node('#fragment') },
-  el: (name, attrs, text) => new Node(name.toUpperCase(), text),
+  el: (name, attrs, text = '') => new Node(name.toUpperCase(), text),
   api: async path => {
     const query = new URL(path, 'http://local').searchParams;
     const since = Number(query.get('since_seq'));
@@ -76,7 +77,8 @@ const context = vm.createContext({
 });
 const incremental = source.includes('function reconcile(');
 vm.runInContext('const logState = new WeakMap(); const logCache = new Map(); let selected = "run-1";\n' +
-  (incremental ? body('reconcile') + '\n' + body('patchNode') + '\n' : '') + body('loadLog'), context);
+  (incremental ? body('reconcile') + '\n' + body('patchNode') + '\n' : '') +
+  (source.includes('function logLine(') ? body('ansiSegments') + '\n' + body('logLine') + '\n' : '') + body('loadLog'), context);
 // A quiet running setup phase must resample its elapsed duration, and stop
 // polling when it finishes or the user selects another run.
 const stageTimers = [];

@@ -236,6 +236,125 @@ function tree(run) {
   }));
 }
 
+// ANSI-BEGIN: terminal output to styled segments. A log line is replayed on
+// one terminal row: SGR sets colour and attributes, CR returns to column 0 and
+// later text overwrites, BS steps back, EL (CSI K) erases to the end. Every
+// other control sequence and control character is dropped, never painted.
+// Segments are {text, classes, color, background}; colours 0-15 are classes
+// (themed in app.css), 256-colour and truecolour are rgb() strings.
+function ansiSegments(text) {
+  const ESC = "\u001b";
+  const rgb = (r, g, b) => `rgb(${r},${g},${b})`;
+  const xterm = (n) => {
+    if (n < 232) {
+      const level = (v) => (v ? 55 + v * 40 : 0);
+      n -= 16;
+      return rgb(level(Math.floor(n / 36)), level(Math.floor(n / 6) % 6), level(n % 6));
+    }
+    const v = 8 + (n - 232) * 10;
+    return rgb(v, v, v);
+  };
+  let pen = { fg: null, bg: null, attrs: new Set() };
+  const extended = (params, i) => {
+    if (params[i + 1] === 5 && params[i + 2] >= 0 && params[i + 2] <= 255) {
+      const n = params[i + 2];
+      return { value: n < 16 ? n : xterm(n), next: i + 2 };
+    }
+    if (params[i + 1] === 2 && params.length > i + 4) {
+      const [r, g, b] = params.slice(i + 2, i + 5).map((v) => Math.min(255, Math.max(0, v || 0)));
+      return { value: rgb(r, g, b), next: i + 4 };
+    }
+    return { value: undefined, next: params.length };
+  };
+  const ATTR = { 1: "bold", 2: "dim", 3: "italic", 4: "underline", 7: "inverse", 9: "strike" };
+  const CLEAR = { 22: ["bold", "dim"], 23: ["italic"], 24: ["underline"], 27: ["inverse"], 29: ["strike"] };
+  const sgr = (raw) => {
+    const params = raw === "" ? [0] : raw.split(/[;:]/).map((v) => (v === "" ? 0 : Number(v)));
+    pen = { fg: pen.fg, bg: pen.bg, attrs: new Set(pen.attrs) };
+    for (let i = 0; i < params.length; i++) {
+      const p = params[i];
+      if (p === 0) pen = { fg: null, bg: null, attrs: new Set() };
+      else if (ATTR[p]) pen.attrs.add(ATTR[p]);
+      else if (CLEAR[p]) CLEAR[p].forEach((a) => pen.attrs.delete(a));
+      else if (p >= 30 && p <= 37) pen.fg = p - 30;
+      else if (p >= 90 && p <= 97) pen.fg = p - 82;
+      else if (p >= 40 && p <= 47) pen.bg = p - 40;
+      else if (p >= 100 && p <= 107) pen.bg = p - 92;
+      else if (p === 39) pen.fg = null;
+      else if (p === 49) pen.bg = null;
+      else if (p === 38 || p === 48) {
+        const { value, next } = extended(params, i);
+        if (value !== undefined) pen[p === 38 ? "fg" : "bg"] = value;
+        i = next;
+      }
+    }
+  };
+  const cells = [];
+  let col = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === ESC) {
+      const kind = text[i + 1];
+      if (kind === "[") {
+        let j = i + 2;
+        while (j < text.length && !(text.charCodeAt(j) >= 0x40 && text.charCodeAt(j) <= 0x7e)) j++;
+        if (j >= text.length) break;
+        const params = text.slice(i + 2, j);
+        if (text[j] === "m" && /^[\d;:]*$/.test(params)) sgr(params);
+        else if (text[j] === "K" && (params === "" || params === "0")) cells.length = Math.min(cells.length, col);
+        i = j;
+      } else if (kind === "]" || kind === "P" || kind === "_" || kind === "^") {
+        let j = i + 2;
+        while (j < text.length && text[j] !== "\u0007" && !(text[j] === ESC && text[j + 1] === "\\")) j++;
+        i = text[j] === ESC ? j + 1 : j;
+      } else if (kind === "(" || kind === ")" || kind === "*" || kind === "+" || kind === "#") {
+        i += 2;
+      } else {
+        i += 1;
+      }
+    } else if (ch === "\r") {
+      col = 0;
+    } else if (ch === "\b") {
+      col = Math.max(0, col - 1);
+    } else if (ch === "\t" || ch >= " " && ch !== "\u007f" && !(ch >= "\u0080" && ch <= "\u009f")) {
+      while (cells.length < col) cells.push({ ch: " ", pen });
+      cells[col++] = { ch, pen };
+    }
+  }
+  const segments = [];
+  for (const cell of cells) {
+    const last = segments[segments.length - 1];
+    if (last && last.pen === cell.pen) { last.text += cell.ch; continue; }
+    segments.push({ text: cell.ch, pen: cell.pen });
+  }
+  const ORDER = ["bold", "dim", "italic", "underline", "strike", "inverse"];
+  return segments.map(({ text: t, pen: p }) => {
+    const classes = ORDER.filter((a) => p.attrs.has(a)).map((a) => `ansi-${a}`);
+    if (typeof p.fg === "number") classes.push(`ansi-fg-${p.fg}`);
+    if (typeof p.bg === "number") classes.push(`ansi-bg-${p.bg}`);
+    return {
+      text: t, classes,
+      color: typeof p.fg === "string" ? p.fg : null,
+      background: typeof p.bg === "string" ? p.bg : null,
+    };
+  });
+}
+// ANSI-END
+
+// One rendered log line. Styles go through the CSSOM, which the page's CSP
+// allows, never through a style attribute; text only through text nodes.
+function logLine(stream, text) {
+  const line = el("span", { class: `log-line ${stream}` });
+  for (const seg of ansiSegments(text.replace(/\r?\n$/, ""))) {
+    if (!seg.classes.length && !seg.color && !seg.background) { line.append(seg.text); continue; }
+    const span = el("span", { class: seg.classes.join(" ") }, seg.text);
+    if (seg.color) span.style.color = seg.color;
+    if (seg.background) span.style.backgroundColor = seg.background;
+    line.append(span);
+  }
+  return line;
+}
+
 // Cursor-paged log. Retain rendered lines and ask only for records after the
 // last cursor. The reader's position is unchanged unless they were following.
 async function loadLog(pre, filter, run) {
@@ -269,7 +388,7 @@ async function loadLog(pre, filter, run) {
         const lines = document.createDocumentFragment();
         for (const record of logs.records) {
           const stream = record.stream === "stderr" ? "stderr" : record.stream === "stdout" ? "stdout" : "bosn";
-          lines.append(el("span", { class: `log-line ${stream}` }, record.text.replace(/\n$/, "")));
+          lines.append(logLine(stream, record.text));
         }
         pre.append(lines);
         if (atBottom) pre.scrollTop = pre.scrollHeight;
