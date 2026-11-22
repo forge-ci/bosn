@@ -275,16 +275,18 @@ impl ManifestAppTaskExecutor for DockerManifestAppTaskExecutor {
             let (events, mut receiver) = async_engine::channel(MANIFEST_ENGINE_EVENT_QUEUE);
             let forwarded_logs = logs.clone();
             let forwarder = async_engine::launch(async move {
+                let mut text = EngineText::default();
                 while let Some(event) = receiver.recv().await {
                     let event = mask_engine_event(&mut stream_masker, event);
-                    forward_engine_event(&forwarded_logs, event).await?;
+                    forward_engine_event(&forwarded_logs, &mut text, event).await?;
                 }
                 for event in [
                     EngineEvent::Stdout(stream_masker.finish(MaskStream::Stdout)),
                     EngineEvent::Stderr(stream_masker.finish(MaskStream::Stderr)),
                 ] {
-                    forward_engine_event(&forwarded_logs, event).await?;
+                    forward_engine_event(&forwarded_logs, &mut text, event).await?;
                 }
+                finish_engine_text(&forwarded_logs, &mut text).await?;
                 Ok::<(), String>(())
             });
             let preflight = manifest_task_github_preflight(

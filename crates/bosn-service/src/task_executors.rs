@@ -66,9 +66,11 @@ impl SetupTaskExecutor for DockerSetupTaskExecutor {
             let (events, mut receiver) = async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
             let forwarded_logs = logs.clone();
             let forwarder = async_engine::launch(async move {
+                let mut text = EngineText::default();
                 while let Some(event) = receiver.recv().await {
-                    forward_engine_event(&forwarded_logs, event).await?;
+                    forward_engine_event(&forwarded_logs, &mut text, event).await?;
                 }
+                finish_engine_text(&forwarded_logs, &mut text).await?;
                 Ok::<(), String>(())
             });
 
@@ -204,9 +206,11 @@ impl SetupAppTaskExecutor for DockerSetupAppTaskExecutor {
             let (events, mut receiver) = async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
             let forwarded_logs = logs.clone();
             let forwarder = async_engine::launch(async move {
+                let mut text = EngineText::default();
                 while let Some(event) = receiver.recv().await {
-                    forward_engine_event(&forwarded_logs, event).await?;
+                    forward_engine_event(&forwarded_logs, &mut text, event).await?;
                 }
+                finish_engine_text(&forwarded_logs, &mut text).await?;
                 Ok::<(), String>(())
             });
             logs.send("[setup-app-task] verifying application image".into())
@@ -430,26 +434,54 @@ pub(crate) fn mask_engine_event(masker: &mut SecretMasker, event: EngineEvent) -
     }
 }
 
+/// The text view of one task's engine output: each stream is decoded to UTF-8 on its own
+/// ([`crate::output_text`]), so a character cut between chunks is reassembled.
+#[derive(Debug, Default)]
+pub(crate) struct EngineText {
+    stdout: crate::output_text::Utf8Stream,
+    stderr: crate::output_text::Utf8Stream,
+}
+
 pub(crate) async fn forward_engine_event(
     logs: &crate::raw_run_log::JobLogSink,
+    text: &mut EngineText,
     event: EngineEvent,
 ) -> Result<(), String> {
     logs.append(&event)?;
-    let (stream, bytes) = match event {
-        EngineEvent::Stdout(bytes) => ("stdout", bytes),
-        EngineEvent::Stderr(bytes) => ("stderr", bytes),
+    let (stream, decoded) = match &event {
+        EngineEvent::Stdout(bytes) => ("stdout", text.stdout.push(bytes)),
+        EngineEvent::Stderr(bytes) => ("stderr", text.stderr.push(bytes)),
     };
-    if bytes.is_empty() {
-        return Ok(());
-    }
+    send_engine_text(logs, stream, &decoded).await
+}
+
+/// The streams ended: send any character a stream still held back.
+pub(crate) async fn finish_engine_text(
+    logs: &crate::raw_run_log::JobLogSink,
+    text: &mut EngineText,
+) -> Result<(), String> {
+    send_engine_text(logs, "stdout", &text.stdout.finish()).await?;
+    send_engine_text(logs, "stderr", &text.stderr.finish()).await
+}
+
+async fn send_engine_text(
+    logs: &crate::raw_run_log::JobLogSink,
+    stream: &str,
+    text: &str,
+) -> Result<(), String> {
     let prefix = format!("[{stream}] ");
-    // `bosn-engine` bounds source chunks at 8 KiB. Split after lossy text
-    // conversion so every daemon record is valid UTF-8 and frame-safe.
-    let text = String::from_utf8_lossy(&bytes);
-    let body = jobs::MAX_LOG_LINE_BYTES.saturating_sub(prefix.len()).max(1);
-    for chunk in text.as_bytes().chunks(body) {
-        let line = format!("{prefix}{}", String::from_utf8_lossy(chunk));
-        logs.send(line)
+    // `bosn-engine` bounds source chunks at 8 KiB. Split on character boundaries so every
+    // daemon record is valid UTF-8 and frame-safe.
+    let body = jobs::MAX_LOG_LINE_BYTES.saturating_sub(prefix.len()).max(4);
+    let mut rest = text;
+    while !rest.is_empty() {
+        let mut cut = body.min(rest.len());
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let (chunk, tail) = rest.split_at(cut);
+        rest = tail;
+        logs.send(format!("{prefix}{chunk}"))
             .await
             .map_err(|_| "setup log consumer closed".to_owned())?;
     }

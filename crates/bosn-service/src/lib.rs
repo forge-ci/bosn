@@ -92,6 +92,7 @@ mod secure_random;
 mod secure_random_tests;
 pub use handoff::IdleHandoff;
 mod ephemeral_task;
+mod output_text;
 mod overlay_source;
 mod task_clean;
 mod task_wait;

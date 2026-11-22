@@ -35,16 +35,18 @@ fi
         let logs = crate::raw_run_log::JobLogSink::durable(text_logs, raw);
         let (events, mut receiver) = async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
         let forwarder = async_engine::launch(async move {
+            let mut text = EngineText::default();
             while let Some(event) = receiver.recv().await {
                 let event = mask_engine_event(&mut masker, event);
-                forward_engine_event(&logs, event).await?;
+                forward_engine_event(&logs, &mut text, event).await?;
             }
             for event in [
                 EngineEvent::Stdout(masker.finish(MaskStream::Stdout)),
                 EngineEvent::Stderr(masker.finish(MaskStream::Stderr)),
             ] {
-                forward_engine_event(&logs, event).await?;
+                forward_engine_event(&logs, &mut text, event).await?;
             }
+            finish_engine_text(&logs, &mut text).await?;
             Ok::<(), String>(())
         });
         let cancellation = async_engine::CancellationSource::new();

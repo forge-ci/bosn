@@ -649,23 +649,34 @@ mod tests {
         runtime.run(async {
             let (sender, mut receiver) = async_engine::channel(8);
             let sink = JobLogSink::durable(sender, raw);
-            crate::task_executors::forward_engine_event(
-                &sink,
-                EngineEvent::Stdout(vec![0xff, b'a']),
-            )
-            .await
-            .unwrap();
-            crate::task_executors::forward_engine_event(
-                &sink,
+            let mut text = crate::task_executors::EngineText::default();
+            for event in [
+                EngineEvent::Stdout(vec![0xff, b'a', 0xe2, 0x9c]),
                 EngineEvent::Stderr(vec![0xfe, b'b']),
-            )
-            .await
-            .unwrap();
-            assert!(receiver.recv().await.unwrap().starts_with("[stdout] "));
-            assert!(receiver.recv().await.unwrap().starts_with("[stderr] "));
+                EngineEvent::Stdout(vec![0x93, b' ', 0xe9]),
+            ] {
+                crate::task_executors::forward_engine_event(&sink, &mut text, event)
+                    .await
+                    .unwrap();
+            }
+            crate::task_executors::finish_engine_text(&sink, &mut text)
+                .await
+                .unwrap();
+            drop(sink);
+            let mut lines = Vec::new();
+            while let Some(line) = receiver.recv().await {
+                lines.push(line);
+            }
+            // The text view is UTF-8: code page 1252 bytes are decoded, and a
+            // character cut between chunks is reassembled, never U+FFFD.
+            assert_eq!(
+                lines,
+                ["[stdout] ÿa", "[stderr] þb", "[stdout] ✓ ", "[stdout] é"]
+            );
         });
         let chunks = read_since(tmp.path(), run, 0, 256).unwrap();
-        assert_eq!(chunks[0].bytes, [0xff, b'a']);
+        assert_eq!(chunks[0].bytes, [0xff, b'a', 0xe2, 0x9c]);
         assert_eq!(chunks[1].bytes, [0xfe, b'b']);
+        assert_eq!(chunks[2].bytes, [0x93, b' ', 0xe9]);
     }
 }

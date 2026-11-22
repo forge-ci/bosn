@@ -56,9 +56,11 @@ impl SetupAdoptExecutor for DockerSetupAdoptExecutor {
             let (events, mut receiver) = async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
             let forwarded = logs.clone();
             let forwarder = async_engine::launch(async move {
+                let mut text = EngineText::default();
                 while let Some(event) = receiver.recv().await {
-                    forward_engine_event(&forwarded, event).await?;
+                    forward_engine_event(&forwarded, &mut text, event).await?;
                 }
+                finish_engine_text(&forwarded, &mut text).await?;
                 Ok::<(), String>(())
             });
             logs.send("[setup] preparing application image for adoption".into())
