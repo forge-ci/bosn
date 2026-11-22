@@ -175,6 +175,7 @@ impl Service {
         reason = "baseline, ci.yml#229"
     )]
     pub async fn serve(self) -> Result<(), Error> {
+        bosn_engine::test_runtime::require_isolated("start a bosn daemon");
         ipc::ensure_owner_private_directory(&self.state_dir)?;
         let db = self.state_dir.join("registry.sqlite3");
         let registry = match kernal_api::platform::fs::path_identity(&db) {

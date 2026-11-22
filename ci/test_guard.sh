@@ -1,16 +1,16 @@
 #!/bin/sh
-# Cargo runs every test binary through this guard (.cargo/config.toml;
-# forge-ci/ci.yml GATE-005, bosn#361). bosn's tests start bosn daemons and touch
-# bosn state roots, so a test binary (one under target/*/deps/) runs only in
-# CI (CI=true: GitHub runners and act) or in the isolated bosn container,
-# which sets BOSN_TEST_ISOLATED. Anything else (`cargo run`) runs as usual.
+# Cargo runs every test binary through this runner (.cargo/config.toml;
+# forge-ci/ci.yml GATE-005, bosn#361). A test binary (one under
+# target/*/deps/) runs in test mode: BOSN_TESTING=1, inherited by everything
+# it starts. Unit tests then run anywhere, the developer host included. The
+# dangerous paths (a daemon, the CLI, the real Docker client) refuse test
+# mode unless the runtime is CI (CI=true: GitHub runners and act), a Docker
+# container (a bosn task) or the isolated test image (BOSN_TEST_ISOLATED);
+# see crates/bosn-engine/src/test_runtime.rs. `cargo run` is unaffected.
 case "$1" in
   */deps/*)
-    if [ "${CI:-}" != "true" ] && [ -z "${BOSN_TEST_ISOLATED:-}" ]; then
-      echo "bosn tests never run on the developer host: run \`bosn run --task rust-test\`" >&2
-      echo "(or the whole local gate: ci-lint local-gate run). See local-gate.toml." >&2
-      exit 2
-    fi
+    BOSN_TESTING=1
+    export BOSN_TESTING
     ;;
 esac
 exec "$@"

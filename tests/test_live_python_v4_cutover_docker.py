@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from conftest import require_isolated_runtime
 
 FIXTURE = Path(__file__).parent / "fixtures" / "migration" / "create_python_v4_registry.py"
 PINNED_ALPINE = "alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b"
@@ -48,6 +49,7 @@ pytestmark = [
 
 
 def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    require_isolated_runtime("run Docker")
     return subprocess.run(
         ["docker", *args],
         check=check,

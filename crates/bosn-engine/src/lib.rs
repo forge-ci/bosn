@@ -398,6 +398,9 @@ impl DockerEngine {
         }
     }
     fn spec(&self) -> SpawnSpec {
+        if self.binary.as_os_str() == "docker" {
+            test_runtime::require_isolated("run the Docker client");
+        }
         let spec = self.prefix.iter().fold(
             SpawnSpec::new(self.binary.as_os_str())
                 .stdin(StreamMode::Null)
@@ -964,6 +967,7 @@ fn map_bounded(error: BoundedProcessError) -> CommandError {
 }
 
 mod cpu_priority;
+pub mod test_runtime;
 pub use cpu_priority::{
     BOSN_SLICE, CpuMax, LOW_CPU_PRIORITY_ARG, Placement, SliceCpu, placement, slice_cpu,
 };

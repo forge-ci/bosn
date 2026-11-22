@@ -174,7 +174,12 @@ fn read_cpu_file(path: &std::path::Path) -> Option<String> {
 }
 
 /// One probe command's stdout, or empty when it fails or outlives its deadline.
+/// A test on a bare host never contacts the host's Docker or systemd: the
+/// probe counts as unavailable there (crate::test_runtime).
 fn probe(program: &str, args: &[&str]) -> String {
+    if crate::test_runtime::RuntimeFacts::observe().refusal("probe").is_some() {
+        return String::new();
+    }
     let Ok(mut child) = Command::new(program)
         .args(args)
         .stdin(Stdio::null())

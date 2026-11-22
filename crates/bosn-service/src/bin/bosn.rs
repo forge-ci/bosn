@@ -112,6 +112,12 @@ fn main() {
         println!("bosn {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    if let Some(reason) =
+        bosn_engine::test_runtime::RuntimeFacts::observe().refusal("run the bosn CLI")
+    {
+        eprintln!("bosn: {reason}");
+        std::process::exit(2);
+    }
     match command.to_string_lossy().as_ref() {
         "mcp" => run_mcp(arguments),
         "daemon" => run_daemon(arguments),

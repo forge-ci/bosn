@@ -4,6 +4,8 @@ waits for the verify job."""
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import tomllib
@@ -108,11 +110,20 @@ def test_the_remote_lint_job_runs_the_host_lint_lanes() -> None:
     }
 
 
-def test_the_isolation_guards_refuse_a_bare_host_and_the_image_lifts_them() -> None:
+def test_test_mode_refuses_a_bare_host_only_on_dangerous_paths() -> None:
     marker = GATE["isolation"]["marker"]
-    for guard in (ROOT / GATE["isolation"]["guard"], ROOT / "ci" / "test_guard.sh"):
+    runtime = ROOT / "crates" / "bosn-engine" / "src" / "test_runtime.rs"
+    for guard in (ROOT / GATE["isolation"]["guard"], runtime):
         text = guard.read_text(encoding="utf-8")
-        assert marker in text and ('"CI"' in text or "CI:-" in text), guard
+        assert marker in text and '"CI"' in text, guard
+        assert "BOSN_TESTING" in text, guard
+    # The daemon, the CLI and the real Docker client are the dangerous paths.
+    for path, call in (
+        ("crates/bosn-service/src/service.rs", "require_isolated(\"start a bosn daemon\")"),
+        ("crates/bosn-service/src/bin/bosn.rs", "refusal(\"run the bosn CLI\")"),
+        ("crates/bosn-engine/src/lib.rs", "require_isolated(\"run the Docker client\")"),
+    ):
+        assert call in (ROOT / path).read_text(encoding="utf-8"), path
     assert f"ENV {marker}=1" in (ROOT / "docker" / "test.Dockerfile").read_text(encoding="utf-8")
     assert 'runner = "ci/test_guard.sh"' in (ROOT / ".cargo" / "config.toml").read_text(
         encoding="utf-8"
@@ -166,3 +177,26 @@ def test_ci_verifies_with_the_ci_lint_the_gate_runs() -> None:
     )
     assert checkout["with"]["ref"] == pin
     assert pin in (ROOT / "local-gate.toml").read_text(encoding="utf-8")
+
+
+def test_the_rust_runner_marks_test_binaries_and_never_refuses(tmp_path: Path) -> None:
+    """GATE-005 relaxed: unit tests run on the host; only dangerous paths refuse."""
+
+    deps = tmp_path / "target" / "debug" / "deps"
+    deps.mkdir(parents=True)
+    probe = deps / "probe-0123"
+    probe.write_text('#!/bin/sh\necho "testing=${BOSN_TESTING:-}"\n', encoding="utf-8")
+    probe.chmod(0o755)
+    tool = tmp_path / "tool"
+    tool.write_text(probe.read_text(encoding="utf-8"), encoding="utf-8")
+    tool.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in ("CI", "BOSN_TESTING", "BOSN_TEST_ISOLATED")}
+    runner = str(ROOT / "ci" / "test_guard.sh")
+    test_binary = subprocess.run([runner, str(probe)], env=env, capture_output=True, text=True)
+    assert (test_binary.returncode, test_binary.stdout) == (0, "testing=1\n"), test_binary.stderr
+    other = subprocess.run([runner, str(tool)], env=env, capture_output=True, text=True)
+    assert (other.returncode, other.stdout) == (0, "testing=\n"), other.stderr
+
+
+def test_pytest_runs_in_test_mode() -> None:
+    assert os.environ.get("BOSN_TESTING") == "1"

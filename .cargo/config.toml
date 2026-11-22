@@ -1,5 +1,6 @@
-# Every test binary runs through ci/test_guard.sh (forge-ci/ci.yml GATE-005):
-# bosn's tests start bosn daemons and touch bosn state roots, so they refuse to
-# run on a developer host. `cargo run` of a real binary is unaffected.
+# Every test binary runs through ci/test_guard.sh (forge-ci/ci.yml GATE-005),
+# which sets BOSN_TESTING=1: unit tests run anywhere, while a daemon, the CLI or
+# the real Docker client refuse test mode outside CI, Docker or a bosn task.
+# `cargo run` of a real binary is unaffected.
 [target.'cfg(unix)']
 runner = "ci/test_guard.sh"

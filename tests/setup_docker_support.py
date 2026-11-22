@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from conftest import require_isolated_runtime
 
 import bosn
 from native_binary import native_binary
@@ -35,6 +36,7 @@ def live_docker_enabled() -> bool:
 
 
 def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    require_isolated_runtime("run Docker")
     return subprocess.run(
         ["docker", *args],
         check=check,

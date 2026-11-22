@@ -6,19 +6,39 @@ import os
 
 import pytest
 
-# forge-ci/ci.yml GATE-005 (bosn#361): bosn's tests start bosn daemons and touch
-# bosn state roots, so the suite runs only in CI (CI=true: GitHub runners and
-# act) or in the isolated bosn container (docker/test.Dockerfile sets
-# BOSN_TEST_ISOLATED). The same rule guards the Rust suite (ci/test_guard.sh).
+# forge-ci/ci.yml GATE-005 (bosn#361): the suite runs in test mode
+# (BOSN_TESTING=1, inherited by every process a test starts). Unit tests run
+# anywhere, the developer host included. Anything that starts the bosn CLI, a
+# daemon or Docker runs only in CI (CI=true: GitHub runners and act), a Docker
+# container (a bosn task) or the isolated image (docker/test.Dockerfile sets
+# BOSN_TEST_ISOLATED); the native code enforces it (bosn_engine::test_runtime)
+# and `require_isolated_runtime` does for tests that call Docker directly. The
+# Rust suite runs the same way through ci/test_guard.sh.
+TESTING_ENV = "BOSN_TESTING"
 ISOLATION_MARKER = "BOSN_TEST_ISOLATED"
+os.environ[TESTING_ENV] = "1"
 
 
-def pytest_configure(config: pytest.Config) -> None:
-    if os.environ.get("CI") != "true" and not os.environ.get(ISOLATION_MARKER):
-        pytest.exit(
-            "bosn tests never run on the developer host: run `bosn run --task test` "
-            "(or the whole local gate: ci-lint local-gate run). See local-gate.toml.",
-            returncode=2,
+def isolated_runtime() -> bool:
+    """CI, a container, or the isolated test image."""
+
+    return (
+        os.environ.get("CI", "").lower() == "true"
+        or bool(os.environ.get(ISOLATION_MARKER))
+        or os.path.exists("/.dockerenv")
+        or os.path.exists("/run/.containerenv")
+    )
+
+
+def require_isolated_runtime(what: str) -> None:
+    """Fail a test that would `what` (run Docker, the CLI) on a bare host."""
+
+    if not isolated_runtime():
+        pytest.fail(
+            f"this test tried to {what} outside CI, Docker or a bosn task; run it "
+            "with `bosn run --task test` (or ci-lint local-gate run). Unit tests run "
+            "anywhere.",
+            pytrace=False,
         )
 
 

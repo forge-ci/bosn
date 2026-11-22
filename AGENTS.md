@@ -43,6 +43,21 @@ Verify the resulting binaries and checksums before updating Bosn's pinned
 version and artifact digests. Record release evidence and rollout status in the
 living implementation spec.
 
+## Test mode, not a host ban (GATE-005, decided 2026-11-21)
+
+The test harnesses set `BOSN_TESTING=1` (`ci/test_guard.sh` for every Rust test
+binary, `tests/conftest.py` for pytest), and every process a test starts
+inherits it. Unit tests run anywhere, the developer host included; give them
+a mock Docker (`DockerEngine` test seams), not the real one. The dangerous
+paths refuse test mode unless the runtime is CI (`CI=true`), a Docker
+container (`/.dockerenv`, so any bosn task) or the isolated image
+(`BOSN_TEST_ISOLATED`): `Service::serve` (a daemon), the `bosn` CLI's `main`
+(except `--version`) and `DockerEngine` running the real `docker` client panic
+or exit 2; host probes (`cpu_priority`) report unavailable instead. Python tests
+that call Docker directly use `conftest.require_isolated_runtime`. One rule,
+`bosn_engine::test_runtime`; a new dangerous entry point calls it. The local
+gate still runs the whole suite isolated.
+
 ## Code rules (hard gates in `./lint`)
 
 - **Single responsibility and DRY.** Parse inputs eagerly into typed structs
