@@ -4,8 +4,7 @@
 # .data/scripts, so pip installs the native binary itself as `bosn` (#262).
 # bundle-bins `features`, `rename` and `linux-libc` need soldr 0.9.55.
 [build-system]
-# Keep patchelf in the isolated build environment for maturin's Linux repair.
-requires = ["soldr>=0.9.55", "patchelf>=0.17; sys_platform == 'linux'"]
+requires = ["soldr>=0.9.55"]
 build-backend = "soldr"
 
 [project]
@@ -76,6 +75,9 @@ targets = [
 profile = "release"
 # A manylinux tag PyPI accepts, never a bare linux_x86_64 wheel.
 compatibility = "pypi"
+# Static dependencies leave only the manylinux system libraries. Audit them
+# without allowing repair to rewrite Cargo artifacts shared with the cache.
+auditwheel = "check"
 
 [tool.soldr.pep517]
 # One CLI binary, `bosn-native` (bosn-service already owns a `bosn` bin, so the

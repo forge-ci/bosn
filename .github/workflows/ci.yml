@@ -476,8 +476,7 @@ jobs:
 
       - name: Install
         if: needs.select-tier.outputs.test == 'true'
-        # No apt-get (#600): pkg-config and libssl-dev ship in both runner
-        # images, and patchelf comes from the wheel's build requirements.
+        # No apt-get (#600): pkg-config and libssl-dev ship in both runner images.
         run: ./install
 
       - name: Test (unit + docker)
