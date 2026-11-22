@@ -5,7 +5,7 @@
 # ///
 """Attest host lint on the committed branch, push it, and open a PR.
 
-Use --prove-only for attestation alone or --no-pr to push without opening a PR.
+Use --attest-only for attestation alone or --no-pr to push without opening a PR.
 The host builds the test payload and a Bosn task runs it in isolation.
 GitHub runs the test jobs according to the CI tier.
 """
@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--no-pr", action="store_true", help="do not open a PR")
     parser.add_argument(
-        "--prove-only", action="store_true", help="attest HEAD but push nothing"
+        "--attest-only", action="store_true", help="attest HEAD but push nothing"
     )
     parser.add_argument("--remote", default="origin")
     args = parser.parse_args(argv)
@@ -103,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    if args.prove_only:
+    if args.attest_only:
         return 0
     if step(["uv", "run", "--no-project", "--python", "3.13", "python", "ci/push_tests.py"]):
         return 1

@@ -162,7 +162,7 @@ The gate runs the workspace and widget `soldr lint` checks on the host and
 records their results in a tree-bound attestation. Unchanged inputs can reuse
 a recorded pass. Before pushing, Soldr builds the Rust test archive and
 Python wheel on the host. A direct Bosn task runs both suites in isolation.
-Use `./push --prove-only` to attest without pushing or
+Use `./push --attest-only` to attest without pushing or
 `./push --no-pr` to push without opening a PR.
 
 GitHub runs the Rust workspace tests and selects the Linux test tier through
