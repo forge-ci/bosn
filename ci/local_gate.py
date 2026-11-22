@@ -1,8 +1,7 @@
 """Legacy diagnostic commands, excluded from the attestation protocol.
 
-Use the pinned shared `ci-lint local-gate run` in local-gate.toml to create
-attestations from source-bound Bosn workflow receipts. This helper only runs
-individual diagnostic commands and never proves or stamps a gate pass.
+Use ./push to create host lint attestations. This helper runs the commands
+without stamping a commit.
 
 - lint: the attested host soldr lanes `lint` and `lint-widget`. Lint never
   runs under bosn; `soldr lint` only: rustfmt and Clippy (both scopes), then

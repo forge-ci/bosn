@@ -152,25 +152,16 @@ see [docs/cpu-priority.md](docs/cpu-priority.md).
 Local CI on an isolated, daemon-owned engine (`bosn ci run`, with
 reports and stable exit codes for agents) is in [docs/ci.md](docs/ci.md).
 
-Before pushing this repository, run its gate from a clean, committed checkout:
+Push a clean, committed feature branch with:
 
 ```bash
-uvx --from git+https://github.com/forge-ci/ci.yml@86b63937960d00655f7ef3752ef6f15b6b06f35b ci-lint local-gate run
+./push
 ```
 
-The heavy lanes require Bosn 0.1.12 or later and replay the Rust checks and
-Linux test tier through act2 on isolated engines. The gate checks the executed
-source and required successful steps before stamping the commit. Unchanged
-lane inputs can reuse a recorded pass; compiler units are cached across runs.
+The gate runs the workspace and widget `soldr lint` checks on the host and
+records their results in a tree-bound attestation. Unchanged inputs can reuse
+a recorded pass. Use `./push --prove-only` to attest without pushing or
+`./push --no-pr` to push without opening a PR.
 
-PR verification refuses missing or stale proof. A trusted, attested PR can
-skip the mapped policy and Rust jobs, with audit sampling retained. Explicit
-`ci-test`/`ci-full` requests keep their Linux test-tier coverage; main pushes
-and release validation retain their remote checks.
-
-If the gate rejects an old Bosn before submitting a run, check `bosn --version`
-and the executable selected by `command -v bosn`. The gate requires at least
-0.1.12. Its `uv run --no-project --isolated` launchers avoid selecting a virtual
-environment in an ancestor directory: `--no-project` alone does not isolate
-the tooling environment. Make the supported executable available on PATH and
-rerun the gate; the rejected preflight produces no attestation.
+GitHub runs the Rust workspace tests and selects the Linux test tier through
+the existing CI rules. A trusted lint attestation can skip the hosted lint job.

@@ -102,8 +102,7 @@ living implementation spec.
   cache key, so a bare `uv run` without it rebuilt the wheel in release (#503). Both the
   `bosn-native` CLI and the extension build with Cargo's `dev` profile; the backend
   accepts only `release` (the default) or `dev`. This is the wheel the local gate and
-  the `linux` lane test. The gate must check what ci.yml checks, and it still does: the
-  `linux` job runs the same `./install` remotely. Release-profile wheels are built
+  the `linux` lane test. The hosted `linux` job runs the same `./install`. Release-profile wheels are built
   **only** by the `native-wheel`/Darwin lanes (full CI) and `auto-release.yml`, which run
   `uv build` without the variable and verify the result; that is where release
   optimisation is proven. Fleet precedent: soldr's own backend defaults to
@@ -207,15 +206,10 @@ living implementation spec.
 
 The `rust` job compiles the workspace once per edit. Restructure it; never drop a check.
 
-- **Lint never runs under bosn; `soldr lint` only.** The local gate replays the `rust`
-  and `linux` jobs in bosn, so no replayed job holds a lint step (GATE-016): rustfmt,
-  Clippy, ruff, pyright and the repository guards run in the
-  remote `lint` job. Its two commands are the gate's host soldr lanes, which attest it:
-  `lint` (`soldr lint rust --check --locked` with the test build's features, plus the
-  Cargo.toml `extra` commands) and `lint-widget` (the same over
-  `crates/bosn-widget/Cargo.toml`). `python ci/local_gate.py --lane lint` runs both.
-  bosn.toml declares no lint task. The `Test Rust workspace` step compiles the tests
-  without the Clippy wrapper.
+- **`./push` attests host lint.** It runs the workspace and widget
+  `soldr lint rust --check --locked` lanes, including the workspace's configured
+  extras and embedded-Python test features. GitHub runs the test jobs according
+  to the CI tier. Use `./push --prove-only` to attest without pushing.
 - **One integration-test binary per crate.** bosn-core, bosn-registry and bosn-service set
   `autotests = false` and declare `tests/integration.rs`, whose modules are the former
   `tests/<name>.rs` files: an edit relinks one binary per crate, not one per file. Add a
@@ -226,20 +220,6 @@ The `rust` job compiles the workspace once per edit. Restructure it; never drop 
   and the backend's CLI build select `wheel`. The test build selects
   `bosn-python/embedded-python-tests` and links CPython and system OpenSSL. Do not make
   vendored OpenSSL a default: its C build would serialise ~40 s ahead of every test build.
-- **No lane-input narrowing for the Rust lane yet.** Rust tests read `docs/` (`ci.schema.json`,
-  `macos-guest.md`), `bosn.toml` and `tests/fixtures/`, so a docs or fixture exclusion is
-  unsafe without the per-path input evidence GATE-007 requires.
-- **The tests lane excludes Rust test sources (decided 2026-10-10).** `local-gate.toml`'s
-  `tests` lane excludes `crates/**/tests/**/*.rs`, `crates/**/tests.rs` and
-  `crates/**/*_tests.rs`, so a test-only Rust edit reuses the lane's GATE-007 pass and does
-  not rebuild the dev wheel. It is safe because those files are declared only behind
-  `#[cfg(test)]` (or are integration-test targets) and never reach the wheel, and because
-  the `rust` job also runs every tests-lane check that reads them (`lint_file_length`,
-  `lint_include_base`, `test_publish_amalgamate`). `tests/test_tests_lane_inputs.py`
-  enforces both; extend that list when a tests-lane check starts reading Rust sources.
-  The rust lane keeps the whole tree. A non-test Rust edit still rebuilds the wheel: it
-  is a real wheel input. No other lane exclusion until it has the same evidence.
-
 ## Toolchain note (host hazard)
 
 Never install an exact old Soldr on the host (`uv tool install soldr==<x>`,
