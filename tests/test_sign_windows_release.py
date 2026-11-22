@@ -154,6 +154,19 @@ def test_endpoint_and_publisher_normalisation() -> None:
     assert sign.publisher_common_name(PUBLISHER) == PUBLISHER
 
 
+def test_access_token_uses_the_resolved_azure_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    azure_cli = r"C:\Program Files\Azure CLI\wbin\az.cmd"
+    monkeypatch.setattr(sign.shutil, "which", lambda name: azure_cli if name == "az" else None)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+    def run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert argv[:3] == [azure_cli, "account", "get-access-token"]
+        return subprocess.CompletedProcess(argv, 0, stdout="fixture-token\n")
+
+    monkeypatch.setattr(sign.subprocess, "run", run)
+    assert sign.access_token() == "fixture-token"
+
+
 def test_jsign_command_keeps_the_token_off_argv() -> None:
     config = sign.SigningConfig("eus.codesigning.azure.net", "acct", "prof", PUBLISHER)
     command = sign.jsign_command(Path("jsign.jar"), config, [Path("a.exe")])

@@ -147,9 +147,14 @@ def fetch_jsign(dest_dir: Path) -> Path:
 
 def access_token() -> str:
     """Mint an Artifact Signing token from the ``azure/login`` session."""
+    # Resolve PATHEXT before launching: CreateProcess cannot find bare "az"
+    # when the Windows runner exposes the Azure CLI as az.cmd.
+    az = shutil.which("az")
+    if az is None:
+        raise SigningError("Azure CLI (az) is missing from PATH")
     completed = subprocess.run(
         [
-            "az",
+            az,
             "account",
             "get-access-token",
             "--resource",
