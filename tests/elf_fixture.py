@@ -19,5 +19,7 @@ def elf64(*, interpreter: bytes | None = None, needed: bool = False) -> bytes:
     headers.append(struct.pack("<IIQQQQQQ", 2, 6, base + len(payload), 0, 0, len(dynamic), 0, 8))
     payload += dynamic
     ident = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
-    header = ident + struct.pack("<HHIQQQIHHHHHH", 3, 62, 1, 0, 64, 0, 0, 64, 56, len(headers), 64, 0, 0)
+    header = ident + struct.pack(
+        "<HHIQQQIHHHHHH", 3, 62, 1, 0, 64, 0, 0, 64, 56, len(headers), 64, 0, 0
+    )
     return header + b"".join(headers) + payload
