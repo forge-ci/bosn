@@ -19,10 +19,17 @@ def main() -> int:
         artifacts = Path(scratch).relative_to(ROOT)
         commands = (
             [
-                "soldr", "cargo", "nextest", "archive",
-                "--workspace", "--all-targets", "--locked",
-                "--features", "bosn-python/embedded-python-tests",
-                "--archive-file", str(artifacts / "rust.tar.zst"),
+                "soldr",
+                "cargo",
+                "nextest",
+                "archive",
+                "--workspace",
+                "--all-targets",
+                "--locked",
+                "--features",
+                "bosn-python/embedded-python-tests",
+                "--archive-file",
+                str(artifacts / "rust.tar.zst"),
             ],
             ["uv", "build", "--wheel", "--out-dir", str(artifacts)],
             ["bosn", "run", "--task", "push-tests", "--", artifacts.as_posix()],
