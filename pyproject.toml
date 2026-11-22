@@ -83,9 +83,8 @@ auditwheel = "check"
 # One CLI binary, `bosn-native` (bosn-service already owns a `bosn` bin, so the
 # Cargo name differs), staged as `bosn` on PATH. On Linux it is a static musl
 # executable (no loader, no shared libraries: it runs on NixOS and any glibc);
-# the extension keeps the interpreter's glibc. Both link soldr's prebuilt static
-# OpenSSL for their target (soldr sets OPENSSL_NO_VENDOR, so `wheel`'s vendored
-# OpenSSL only applies to builds outside soldr; #265).
+# the extension keeps the interpreter's glibc and links vendored OpenSSL.
+# The CLI build can use Soldr's prebuilt static OpenSSL for its musl target (#265).
 bundle-bins = [
     { bin = "bosn-native", package = "bosn-python", features = ["wheel"], rename = "bosn", linux-libc = "musl" },
 ]
