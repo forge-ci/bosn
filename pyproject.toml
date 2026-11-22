@@ -4,7 +4,8 @@
 # .data/scripts, so pip installs the native binary itself as `bosn` (#262).
 # bundle-bins `features`, `rename` and `linux-libc` need soldr 0.9.55.
 [build-system]
-requires = ["soldr>=0.9.55"]
+# Keep patchelf in the isolated build environment for maturin's Linux repair.
+requires = ["soldr>=0.9.55", "patchelf>=0.17; sys_platform == 'linux'"]
 build-backend = "soldr"
 
 [project]
