@@ -19,3 +19,6 @@ src/bosn/_native.*
 # clud agent scratch (logs, tmp, caches) lives inside the checkout and is not
 # source. Without this the local gate refuses a PR as a dirty worktree.
 .clud/
+
+# Host-built artifacts consumed by the isolated push test task.
+/.local-gate-artifacts/

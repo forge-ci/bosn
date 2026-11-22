@@ -6,6 +6,7 @@
 """Attest host lint on the committed branch, push it, and open a PR.
 
 Use --prove-only for attestation alone or --no-pr to push without opening a PR.
+The host builds the test payload and a Bosn task runs it in isolation.
 GitHub runs the test jobs according to the CI tier.
 """
 
@@ -104,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.prove_only:
         return 0
+    if step(["uv", "run", "--no-project", "--python", "3.13", "python", "ci/push_tests.py"]):
+        return 1
 
     target = f"HEAD:refs/heads/{branch}"
     if step(["git", "push", "--force-with-lease", "-u", args.remote, target]) != 0:

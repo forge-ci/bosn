@@ -51,6 +51,18 @@ def test_push_gate_uses_only_host_lint() -> None:
     assert GATE["trust"]["skip"] == ["ci.yml:lint"]
 
 
+def test_bosn_push_task_runs_prebuilt_test_artifacts() -> None:
+    manifest = tomllib.loads((ROOT / "bosn.toml").read_text(encoding="utf-8"))
+    task = manifest["task"]["push-tests"]
+    assert task["cmd"] == 'sh ci/run_push_tests.sh "$@"'
+    stack = manifest["stack"][task["stack"]]
+    assert stack["mounts"]["repo"]["readonly"] is True
+    runner = (ROOT / "ci" / "run_push_tests.sh").read_text(encoding="utf-8")
+    assert "BOSN_TEST_ISOLATED" in runner
+    assert "nextest run --archive-file" in runner
+    assert "uv pip install" in runner and "uv run --no-sync pytest" in runner
+
+
 def test_the_remote_lint_job_runs_the_host_lint_lanes() -> None:
     """GATE-001: the remote `lint` job runs each host lint lane's command, and
     the root `soldr lint` extras carry the Python guards."""

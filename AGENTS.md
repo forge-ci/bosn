@@ -208,7 +208,8 @@ The `rust` job compiles the workspace once per edit. Restructure it; never drop 
 
 - **`./push` attests host lint.** It runs the workspace and widget
   `soldr lint rust --check --locked` lanes, including the workspace's configured
-  extras and embedded-Python test features. GitHub runs the test jobs according
+  extras and embedded-Python test features. Soldr builds the test artifacts on
+  the host and a direct Bosn task runs them in isolation. GitHub runs the test jobs according
   to the CI tier. Use `./push --prove-only` to attest without pushing.
 - **One integration-test binary per crate.** bosn-core, bosn-registry and bosn-service set
   `autotests = false` and declare `tests/integration.rs`, whose modules are the former

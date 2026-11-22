@@ -78,3 +78,14 @@ cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-service --lib -
 [task.ci-timeouts-test]
 stack = "test"
 cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-service --lib --locked -- ci_stage_timeouts && soldr cargo test -p bosn-service --lib --locked -- ci::lifecycle::tests::native && soldr cargo test -p bosn-service --lib --locked -- restart_marks_unfinished_runs_interrupted_and_keeps_finished_ones && soldr cargo test -p bosn-service --lib --locked -- published_schema_matches_the_types && soldr cargo check -p bosn-service --locked"
+
+[stack.push-tests]
+dockerfile = "docker/push-tests.Dockerfile"
+family = "python"
+
+[stack.push-tests.mounts]
+repo = { source = ".", destination = "/repo", readonly = true }
+
+[task.push-tests]
+stack = "push-tests"
+cmd = 'sh ci/run_push_tests.sh "$@"'
