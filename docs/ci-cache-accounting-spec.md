@@ -7399,3 +7399,17 @@ the release asset digest and checksums file. Its extracted binary SHA-256 is
 `2ce98c3fb7a8c29fb63b1f963b4026196b6a8827929a61f22851c3ec1d07325b`.
 The release retries contention probes within the existing operation deadline
 after releasing held leases, preserving the recovery ownership fences.
+
+### act2.37: decode step output to UTF-8 where it enters act
+
+Act2 #102 merged at `2694368b5e9138ada81ec9c529885d0061bc4939`, after #104
+moved act2's `test-linux` lane to `ubuntu-24.04` (ubuntu-26.04's uutils `du`
+broke the GNU du oracle tests on every branch). Full CI run `44967926796`
+(`workflow_dispatch` of `checks.yml` on `master`) passed on that SHA, and
+release run `44968851562` published `v0.2.89-act2.37`. The Linux x86_64
+archive SHA-256 `eb03f55959c4897aa02c440bb8f63bf9cd1d4b6e0b11fdf7c52407ebc5e8eab1`
+matched the release asset digest and checksums file. Its extracted binary
+SHA-256 is `27c11f6508d9bf1d0efb4fcd8c16ffc48b9af8adfa3eab2d78e63543e486b9a0`
+and reports `act version 0.2.89-act2.37`. act's line writer now hands every
+consumer UTF-8: valid UTF-8 and ANSI sequences pass unchanged, other bytes
+decode as Windows code page 1252 instead of becoming U+FFFD in act's JSON.

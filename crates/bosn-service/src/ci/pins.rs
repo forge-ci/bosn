@@ -138,9 +138,10 @@ pub fn act_artifact(architecture: &str) -> Option<ActArtifact> {
             // act2.34 waits for initial recovery catalog contention and names
             // the short enrollment selection catalog probe (act2#95, #96).
             // act2.36 retries contested native tool probes without holding leases (act2#99).
-            url: "https://github.com/forge-ci/act2/releases/download/v0.2.89-act2.36/act_Linux_x86_64.tar.gz",
-            sha256: "5faef9235421a5a15d20b0c366df3754f83f07b247d31d455cef2bb805b2fa49",
-            binary_sha256: "2ce98c3fb7a8c29fb63b1f963b4026196b6a8827929a61f22851c3ec1d07325b",
+            // act2.37 decodes step output to UTF-8 (cp1252 fallback) before JSON (act2#102).
+            url: "https://github.com/forge-ci/act2/releases/download/v0.2.89-act2.37/act_Linux_x86_64.tar.gz",
+            sha256: "eb03f55959c4897aa02c440bb8f63bf9cd1d4b6e0b11fdf7c52407ebc5e8eab1",
+            binary_sha256: "27c11f6508d9bf1d0efb4fcd8c16ffc48b9af8adfa3eab2d78e63543e486b9a0",
         }),
         _ => None,
     }
