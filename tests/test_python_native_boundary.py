@@ -28,6 +28,6 @@ def test_distribution_has_no_python_runtime_lifecycle_dependencies() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert project["project"]["dependencies"] == []
     # The `bosn` command is the native binary staged into the wheel's scripts
-    # tree by bosn_build_backend, not a Python console-script entry point.
+    # tree by soldr bundle-bins, not a Python console-script entry point.
     assert "scripts" not in project["project"]
     assert project["project"]["requires-python"] == ">=3.10"

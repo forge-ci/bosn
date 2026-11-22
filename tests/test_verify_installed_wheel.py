@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from elf_fixture import elf64
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import verify_installed_wheel as verifier
@@ -125,3 +126,36 @@ def test_windows_archive_rejects_launchers_and_openssl(
     monkeypatch.setattr(verifier.os, "name", "nt")
     with pytest.raises(AssertionError, match=message):
         verifier.assert_platform_wheel_contents(wheel)
+
+
+def write_linux_wheel(path: Path, cli: bytes) -> None:
+    with zipfile.ZipFile(path, "w") as wheel:
+        wheel.writestr("bosn/_native.abi3.so", b"\x7fELF-extension")
+        wheel.writestr("bosn-0.1.3.data/scripts/bosn", cli)
+        wheel.writestr(
+            "bosn-0.1.3.dist-info/WHEEL",
+            "Wheel-Version: 1.0\nTag: cp310-abi3-manylinux_2_39_x86_64\n",
+        )
+
+
+@pytest.mark.parametrize(
+    ("cli", "message"),
+    [
+        (elf64(), None),
+        (elf64(interpreter=b"/lib64/ld-linux-x86-64.so.2"), "dynamically linked"),
+        (elf64(needed=True), "needs a shared library"),
+    ],
+    ids=["static", "interpreter", "needed"],
+)
+def test_linux_wheel_cli_must_be_static(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli: bytes, message: str | None
+) -> None:
+    wheel = tmp_path / "bosn-0.1.3-cp310-abi3-manylinux_2_39_x86_64.whl"
+    write_linux_wheel(wheel, cli)
+    monkeypatch.setattr(verifier.os, "name", "posix")
+    monkeypatch.setattr(verifier.sys, "platform", "linux")
+    if message is None:
+        verifier.assert_platform_wheel_contents(wheel)
+    else:
+        with pytest.raises(AssertionError, match=message):
+            verifier.assert_platform_wheel_contents(wheel)

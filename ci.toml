@@ -27,7 +27,7 @@ macos-x64   = { target = "x86_64-apple-darwin",       runs-on = "macos-15-intel"
 
 # ── Python packaging ─────────────────────────────────────────────────────────
 # pyproject.toml:19 -- "No [project.scripts]: the `bosn` command is the native
-# binary itself, staged into the wheel's .data/scripts by bosn_build_backend".
+# binary itself, staged into the wheel's .data/scripts by soldr bundle-bins".
 # So the CLI is native and its entry point is not a Python callable.
 [python]
 backend = "soldr"

@@ -70,20 +70,28 @@ living implementation spec.
     `cp310-abi3` tag and the `_native.abi3.so` / `.pyd` extension name. Keep them in
     lockstep with any change here.
 
-- **Build backend: `bosn_build_backend.py` stays; the bin cannot ride on maturin.**
-  Bosn's wheel needs **both** a PyO3 abi3 extension (`bosn._native`, used by
-  `import bosn`) **and** the `bosn-native` CLI. maturin builds one artifact kind per
-  wheel — a pyo3 extension **or** a `bindings="bin"` binary — and does **not** ship a
-  bin alongside a pyo3 extension (verified by building it: bin un-disabled → wheel
-  `scripts: []`). soldr is **not** a counterexample: soldr's wheel is `py3-none-*`,
-  binary-only, with no extension, so it can be pure `build-backend = "soldr"`. Bosn
-  cannot. So a custom PEP 517 backend that builds the CLI and stages it, then lets
-  maturin build the extension, is the correct shape — do not "simplify" it away.
-  - **The `bosn` command IS the native binary** (#262, done): the backend stages the
+- **Build backend: soldr, like every fleet Rust app (decided 2026-11-21).**
+  `build-backend = "soldr"`, so `pip install .` / `uv build` go through the blessed
+  backend. Bosn's wheel needs **both** a PyO3 abi3 extension (`bosn._native`) **and**
+  the CLI; maturin ships one artifact kind per wheel, so the CLI comes from soldr's
+  `[tool.soldr.pep517] bundle-bins`: `bosn-native` from `bosn-python`, built with
+  `features = ["wheel"]`, staged as `bosn` (`rename`), and on Linux built for
+  `x86_64-unknown-linux-musl` (`linux-libc = "musl"`). There is no
+  `bosn_build_backend.py`; when soldr lacks something, extend soldr (it grew
+  `features`, `rename` and `linux-libc` for this), never a bespoke backend.
+  - **The Linux CLI is a static musl executable; the extension stays glibc.** No
+    loader, no shared libraries: the same `bosn` runs on NixOS and any glibc. The
+    extension must load into the interpreter's glibc, so the wheel keeps its
+    `manylinux` tag. soldr refuses to stage a dynamic musl bin, and
+    `ci/verify_installed_wheel.py` re-checks the shipped wheel (no PT_INTERP, no
+    DT_NEEDED). Darwin and Windows CLIs use the wheel's own target.
+  - **The `bosn` command IS the native binary** (#262, done): bundle-bins stages the
     CLI into the wheel's `.data/scripts/` (installed on PATH as `bosn`) — there is no
     `native_cli.py` launcher and no `[project.scripts]`. The Cargo bin stays
     `bosn-native` (bosn-service already owns a `bosn` bin; a second would collide on
-    `target/<profile>/bosn`); the backend renames it to `bosn` while staging.
+    `target/<profile>/bosn`); `rename = "bosn"` names it while staging.
+  - **Darwin wheels** are `uv build --wheel --config-setting target=<triple>` with
+    `PYO3_CROSS_PYTHON_VERSION=3.10` and `MACOSX_DEPLOYMENT_TARGET`.
   - **One OpenSSL, statically linked (#265, decided).** Linux TLS comes from
     kernal-api's `http-client` (reqwest `default-tls`, i.e. OpenSSL; macOS uses
     Security.framework, Windows SChannel). `crates/bosn-python` enables
@@ -93,22 +101,21 @@ living implementation spec.
     `bosn.libs/` was rejected (auditwheel hash-renames the sonames and does not repair
     scripts). rustls is the fleet's choice (soldr, zccache, fbuild) and the eventual
     target, but needs a TLS-backend feature in kernal-api first; when it lands, drop the
-    vendored dependency (kernal-api#427). Dropping `bosn_build_backend.py` entirely still waits on
-    **soldr#3239** (native aux-bin staging).
+    vendored dependency (kernal-api#427).
 
 - **Test install profile (#600, decided 2026-10-09): `./install` builds a `dev`-profile
-  wheel.** It exports `BOSN_WHEEL_PROFILE=dev` (unless already set) from
+  wheel.** It exports `SOLDR_PEP517_PROFILE=dev` (unless already set) from
   `ci/dev_profile.sh`, which `./lint` and `./test` source too: the variable is a uv
   cache key, so a bare `uv run` without it rebuilt the wheel in release (#503). Both the
-  `bosn-native` CLI and the extension build with Cargo's `dev` profile; the backend
-  accepts only `release` (the default) or `dev`. This is the wheel the local gate and
+  `bosn-native` CLI and the extension build with Cargo's `dev` profile (the variable
+  beats pyproject's `[tool.maturin] profile = "release"`). This is the wheel the local gate and
   the `linux` lane test. The gate must check what ci.yml checks, and it still does: the
   `linux` job runs the same `./install` remotely. Release-profile wheels are built
   **only** by the `native-wheel`/Darwin lanes (full CI) and `auto-release.yml`, which run
   `uv build` without the variable and verify the result; that is where release
   optimisation is proven. Fleet precedent: soldr's own backend defaults to
   `--profile dev` for dev installs and builds release only for `soldr wheel --release`.
-  Never set `BOSN_WHEEL_PROFILE` in a release or native-wheel lane.
+  Never set `SOLDR_PEP517_PROFILE` in a release or native-wheel lane.
   The Linux test lane and its cache writer restore Soldr cook dependencies with
   `--profile dev --package bosn-python -- --features wheel` (#727). Keep these flags
   aligned with the backend: the cache includes vendored OpenSSL build outputs,

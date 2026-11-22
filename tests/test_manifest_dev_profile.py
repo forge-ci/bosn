@@ -32,16 +32,16 @@ def test_manifest_uv_commands_share_dev_profile_default(
     binaries.mkdir()
     for name, body in {
         "soldr": "exit 0\n",
-        "uv": 'printf "%s\\n" "${BOSN_WHEEL_PROFILE-unset}" >> "$PROFILE_LOG"\n',
+        "uv": 'printf "%s\\n" "${SOLDR_PEP517_PROFILE-unset}" >> "$PROFILE_LOG"\n',
     }.items():
         executable = binaries / name
         executable.write_text(f"#!/bin/sh\n{body}")
         executable.chmod(0o755)
     log = tmp_path / "profiles"
     environment = os.environ.copy()
-    environment.pop("BOSN_WHEEL_PROFILE", None)
+    environment.pop("SOLDR_PEP517_PROFILE", None)
     if profile is not None:
-        environment["BOSN_WHEEL_PROFILE"] = profile
+        environment["SOLDR_PEP517_PROFILE"] = profile
     environment["PATH"] = str(binaries) + os.pathsep + environment["PATH"]
     environment["PROFILE_LOG"] = str(log)
     subprocess.run(

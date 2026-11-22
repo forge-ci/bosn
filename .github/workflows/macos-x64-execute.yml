@@ -74,10 +74,9 @@ jobs:
 
       - name: Build Darwin wheel on Linux
         env:
-          BOSN_WHEEL_TARGET: x86_64-apple-darwin
           PYO3_CROSS_PYTHON_VERSION: "3.10"
           MACOSX_DEPLOYMENT_TARGET: "10.12"
-        run: uv build --wheel --out-dir dist
+        run: uv build --wheel --out-dir dist --config-setting target="x86_64-apple-darwin"
 
       - name: Verify Darwin wheel statically on Linux
         run: python ci/verify_cross_wheel.py "dist/bosn-*.whl" --target x86_64-apple-darwin

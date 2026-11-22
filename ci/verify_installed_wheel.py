@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -147,6 +148,31 @@ def wheel_from_argument(argument: str) -> Path:
     return candidates[0].resolve()
 
 
+def assert_static_elf(name: str, data: bytes) -> None:
+    """The Linux `bosn` is a static musl executable: no PT_INTERP, no DT_NEEDED.
+
+    soldr's bundle-bins (`linux-libc = "musl"`) refuses to stage anything else;
+    this re-checks the shipped wheel independently.
+    """
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        fail(f"wheel CLI is not a little-endian ELF64 executable: {name}")
+    (phoff,) = struct.unpack_from("<Q", data, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    for index in range(phnum):
+        kind, _flags, offset, _vaddr, _paddr, filesz = struct.unpack_from(
+            "<IIQQQQ", data, phoff + index * phentsize
+        )
+        if kind == 3:
+            fail(f"wheel CLI is dynamically linked (PT_INTERP): {name}")
+        if kind == 2:
+            for entry in range(offset, offset + filesz - 15, 16):
+                tag, _value = struct.unpack_from("<qQ", data, entry)
+                if tag == 0:
+                    break
+                if tag == 1:
+                    fail(f"wheel CLI needs a shared library (DT_NEEDED): {name}")
+
+
 def assert_platform_wheel_contents(wheel: Path) -> None:
     extension = f"bosn/_native{platform_extension_suffix()}"
     # The CLI is the native binary itself, staged into the wheel's scripts tree
@@ -169,6 +195,8 @@ def assert_platform_wheel_contents(wheel: Path) -> None:
         )
         if not magic.startswith(expected_magic):
             fail(f"wheel CLI must be a native binary, got {cli}: {magic!r}")
+        if os.name != "nt" and sys.platform.startswith("linux"):
+            assert_static_elf(cli, archive.read(cli))
     # OpenSSL is vendored and statically linked on Linux (#265); macOS and
     # Windows use the system TLS stack.  No wheel ships a shared OpenSSL.
     # Kept in lockstep with ci/verify_cross_wheel.py.
