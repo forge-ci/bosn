@@ -31,12 +31,15 @@ MACHO_64_MAGIC = 0xFEEDFACF
 LC_UUID = 0x1B
 PDB_MAGIC = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\x00\x00\x00"
 _SHT_NOBITS = 8
+_SHF_ALLOC = 0x2
 
 
 @dataclass(frozen=True)
 class ElfSection:
     name: str
     kind: int
+    # Loaded at run time (e.g. Rust's .debug_gdb_scripts): not DWARF to carve.
+    allocated: bool
     offset: int
     size: int
 
@@ -59,7 +62,10 @@ class ElfImage:
         return tuple(
             s
             for s in self.sections
-            if s.name.startswith((".debug_", ".zdebug_")) and s.kind != _SHT_NOBITS and s.size
+            if s.name.startswith((".debug_", ".zdebug_"))
+            and s.kind != _SHT_NOBITS
+            and s.size
+            and not s.allocated
         )
 
     def build_id(self) -> bytes | None:
@@ -89,22 +95,22 @@ def parse_elf(data: bytes) -> ElfImage:
     shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x3A)
     if shoff == 0 or shentsize < 0x40 or shstrndx >= shnum:
         raise FormatError("ELF file has no usable section table")
-    raw: list[tuple[int, int, int, int]] = []
+    raw: list[tuple[int, int, bool, int, int]] = []
     for index in range(shnum):
         base = shoff + index * shentsize
         if base + 0x40 > len(data):
             raise FormatError("truncated ELF section table")
-        name, kind = struct.unpack_from("<II", data, base)
+        name, kind, flags = struct.unpack_from("<IIQ", data, base)
         offset, size = struct.unpack_from("<QQ", data, base + 0x18)
-        raw.append((name, kind, offset, size))
-    _, _, names_offset, names_size = raw[shstrndx]
+        raw.append((name, kind, bool(flags & _SHF_ALLOC), offset, size))
+    _, _, _, names_offset, names_size = raw[shstrndx]
     names = data[names_offset : names_offset + names_size]
 
     def name_at(position: int) -> str:
         end = names.find(b"\x00", position)
         return names[position : end if end >= 0 else len(names)].decode("utf-8", "replace")
 
-    sections = tuple(ElfSection(name_at(n), k, o, s) for n, k, o, s in raw)
+    sections = tuple(ElfSection(name_at(n), k, a, o, s) for n, k, a, o, s in raw)
     return ElfImage(sections, data)
 
 

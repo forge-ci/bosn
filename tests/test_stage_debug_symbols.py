@@ -22,7 +22,12 @@ import stage_debug_symbols as symbols  # noqa: E402
 
 LINUX = "x86_64-unknown-linux-gnu"
 HAVE_TOOLS = all(shutil.which(t) for t in ("cc", "objcopy", "strip"))
-SOURCE = "int answer(void) { return 42; }\nint main(void) { return answer(); }\n"
+# Rust embeds an allocated .debug_gdb_scripts section; it is not DWARF and
+# survives `strip --strip-debug` (full CI run 46186968594 tripped on it).
+SOURCE = (
+    '__attribute__((used, section(".debug_gdb_scripts"))) static const char gdb[] = "x";\n'
+    "int answer(void) { return 42; }\nint main(void) { return answer(); }\n"
+)
 
 
 def record_line(name: str, data: bytes) -> str:
