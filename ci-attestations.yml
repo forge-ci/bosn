@@ -13,6 +13,21 @@
 # and is itself a trust surface. Pushes to main always run every job, and a
 # release always ignores attestations.
 version: 1
+# prooft runner lanes (GATE-014/GATE-017, forge-ci/soldr#4278): `./push`
+# execs `prooft --push --test`, which runs every lint-stage lane (host
+# `soldr lint`, never bosn: GATE-016) before any test lane, then pushes and
+# opens the PR. `tests` runs the full local gate (ci/push_gate.py), which
+# stamps the `Local-Gate:` trailer CI's verify job enforces.
+lanes:
+  lint:
+    stage: lint
+    run: [soldr, lint, rust, --check, --locked, --features, bosn-python/embedded-python-tests]
+  lint-widget:
+    stage: lint
+    run: [soldr, lint, rust, --check, --locked, --manifest-path, crates/bosn-widget/Cargo.toml]
+  tests:
+    stage: test
+    run: [python3, ci/push_gate.py]
 gates:
   # Lint never runs under bosn; soldr lint only. The host soldr lanes `lint`
   # and `lint-widget` run the remote `lint` job's commands and attest it.

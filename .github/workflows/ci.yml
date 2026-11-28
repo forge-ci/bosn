@@ -186,7 +186,6 @@ jobs:
           save-cache: auto
           # This job is push-only and push only fires for branches: [main].
           save-cache-remote: auto
-          key: ${{ env.ACT && 'auto' || '' }}
           target-cache: false
           cargo-registry-cache: false
           prebuild-deps: none
@@ -226,7 +225,6 @@ jobs:
           save-cache: auto
           # This job is push-only and push only fires for branches: [main].
           save-cache-remote: auto
-          key: ${{ env.ACT && 'auto' || '' }}
           target-cache: false
           cargo-registry-cache: true
           # Restore dependency build outputs, including vendored OpenSSL C
@@ -332,7 +330,6 @@ jobs:
           # saves per source so workspace units accumulate (#503). On GitHub it
           # saved ancestor keys that no restore read without pinned trusted
           # writers (0 of 349 hits, #756), so GitHub keeps the lockfile key.
-          key: ${{ env.ACT && 'auto' || '' }}
           target-cache: false
           cargo-registry-cache: false
           prebuild-deps: none
@@ -494,7 +491,6 @@ jobs:
           save-cache: auto
           save-cache-remote: ${{ github.ref == 'refs/heads/main' && 'auto' || 'false' }}
           # Automatic key under act only, as in the rust job (#503, #756).
-          key: ${{ env.ACT && 'auto' || '' }}
           target-cache: false
           cargo-registry-cache: true
           # Restore dependency build outputs, including vendored OpenSSL C
