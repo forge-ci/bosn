@@ -228,20 +228,48 @@ def dsym_dwarf_files(bundle: Path) -> list[Path]:
     return sorted(p for p in (bundle / "Contents/Resources/DWARF").glob("*") if p.is_file())
 
 
-def find_dsym(target_dir: Path, target: str, uuid: bytes) -> Path:
-    release = target_dir / target / "release"
-    candidates = sorted(release.glob("*.dSYM")) + sorted(release.glob("deps/*.dSYM"))
-    for bundle in candidates:
-        for dwarf in dsym_dwarf_files(bundle):
-            try:
-                if fmt.macho_uuid(dwarf.read_bytes()) == uuid:
-                    return bundle
-            except fmt.FormatError:
-                continue
-    raise SymbolsError(
-        f"no .dSYM under {release} has UUID {uuid.hex()}; Darwin builds must use "
-        'split-debuginfo = "packed" with dsymutil on PATH'
-    )
+def _dsym_uuids(bundle: Path) -> list[bytes]:
+    uuids = []
+    for dwarf in dsym_dwarf_files(bundle):
+        try:
+            uuids.append(fmt.macho_uuid(dwarf.read_bytes()))
+        except fmt.FormatError:
+            continue
+    return uuids
+
+
+def find_dsym(target_dir: Path, target: str, uuid: bytes) -> Path | None:
+    """The Cargo-written .dSYM for ``uuid`` anywhere under the target tree."""
+    for bundle in sorted(target_dir.rglob("*.dSYM")):
+        if uuid in _dsym_uuids(bundle):
+            return bundle
+    return None
+
+
+def darwin_dsym(binary: Path, target_dir: Path, target: str, scratch: Path) -> Path:
+    """Cargo's packed .dSYM, else ``dsymutil`` run on the shipped binary itself.
+
+    Either way the bundle must carry the binary's UUID and real DWARF, or the
+    release fails: a dSYM that cannot symbolize the binary is not a sidecar.
+    """
+    uuid = fmt.macho_uuid(binary.read_bytes())
+    bundle = find_dsym(target_dir, target, uuid)
+    if bundle is not None:
+        return bundle
+    found = {str(b): [u.hex() for u in _dsym_uuids(b)] for b in target_dir.rglob("*.dSYM")}
+    print(f"no Cargo .dSYM for UUID {uuid.hex()}; found {found}; running dsymutil", flush=True)
+    tool = find_tool(["dsymutil", "llvm-dsymutil"])
+    if tool is None:
+        raise SymbolsError("no dsymutil found; the Darwin .dSYM sidecar cannot be built")
+    bundle = scratch / f"{binary.name}.dSYM"
+    run_tool([tool, str(binary), "-o", str(bundle)])
+    dwarf = dsym_dwarf_files(bundle)
+    if uuid not in _dsym_uuids(bundle) or not dwarf or dwarf[0].stat().st_size < 4096:
+        raise SymbolsError(
+            f"no .dSYM with DWARF for UUID {uuid.hex()} under {target_dir}; Darwin builds "
+            'must use split-debuginfo = "packed" with dsymutil on PATH'
+        )
+    return bundle
 
 
 def stage_darwin(
@@ -257,7 +285,9 @@ def stage_darwin(
         for member in members:
             data = contents[member.name]
             uuid = fmt.macho_uuid(data)
-            bundle = find_dsym(target_dir, target, uuid)
+            original = Path(temporary) / f"original-{member.basename}"
+            original.write_bytes(data)
+            bundle = darwin_dsym(original, target_dir, target, Path(temporary))
             destination = out / f"{member.basename}.dSYM"
             shutil.copytree(bundle, destination)
             (dwarf,) = dsym_dwarf_files(destination)
