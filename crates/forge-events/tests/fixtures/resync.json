@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": "01JF3Q8Z9X0000000000000019",
+  "ts": "2026-11-28T12:00:00.000Z",
+  "source": "control-plane",
+  "scope": "fleet",
+  "kind": "resync",
+  "data": {
+    "skipped": 17
+  }
+}

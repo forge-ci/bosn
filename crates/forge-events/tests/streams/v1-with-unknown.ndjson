@@ -1,0 +1,3 @@
+{"v":1,"id":"01JF3Q8Z9X0000000000000100","ts":"2026-11-28T12:00:00Z","source":"node-agent","host":"dell-01","scope":"host","kind":"node.health","data":{"status":"ok"}}
+{"v":1,"id":"01JF3Q8Z9X0000000000000101","ts":"2026-11-28T12:00:01Z","source":"node-agent","host":"dell-01","scope":"host","kind":"gpu.sample","data":{"util":0.93,"vram_bytes":1024}}
+{"v":1,"id":"01JF3Q8Z9X0000000000000102","ts":"2026-11-28T12:00:02Z","source":"node-agent","host":"dell-01","scope":"host","kind":"node.health","data":{"status":"down","detail":"disk","added_later":true},"added_envelope_field":"x"}

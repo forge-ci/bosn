@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "id": "01JF3Q8Z9X0000000000000016",
+  "ts": "2026-11-28T12:00:00.000Z",
+  "source": "control-plane",
+  "scope": "fleet",
+  "kind": "policy.changed",
+  "data": {
+    "policy": "routing",
+    "revision": 7
+  }
+}
