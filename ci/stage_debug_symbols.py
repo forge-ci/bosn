@@ -45,6 +45,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -339,14 +340,35 @@ def find_pdb(target_dir: Path, codeview: fmt.CodeView) -> Path:
     )
 
 
+def symstore_key(codeview: fmt.CodeView) -> str:
+    """The symbol-server directory for a PDB: GUID (as Windows prints it) + age."""
+    data1, data2, data3 = struct.unpack_from("<IHH", codeview.guid)
+    tail = codeview.guid[8:].hex().upper()
+    return f"{data1:08X}{data2:04X}{data3:04X}{tail}{codeview.age:X}"
+
+
 def stage_windows(
     members: tuple[Member, ...], contents: dict[str, bytes], out: Path, target_dir: Path
 ) -> None:
+    """Lay PDBs out as a symbol store: ``<name>/<GUID><age>/<name>``.
+
+    The CLI and the extension both record ``bosn_native.pdb``, so a flat
+    layout would drop one; the store layout is what WinDbg and Visual Studio
+    resolve with ``srv*<dir>`` or ``.sympath``.
+    """
     for member in members:
         codeview = fmt.pe_codeview(contents[member.name])
         pdb = find_pdb(target_dir, codeview)
         name = re.split(r"[\\/]", codeview.pdb_path)[-1]
-        shutil.copy2(pdb, out / name)
+        destination = out / name / symstore_key(codeview) / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(pdb, destination)
+
+
+def windows_pdbs(directory: Path) -> list[str]:
+    return sorted(
+        p.relative_to(directory).as_posix() for p in directory.rglob("*.pdb") if p.is_file()
+    )
 
 
 def stage(wheel: Path, target: str, target_dir: Path, out: Path) -> Path:
@@ -372,9 +394,19 @@ def stage(wheel: Path, target: str, target_dir: Path, out: Path) -> Path:
         record = record_name(list(contents))
         contents[record] = rewrite_record(contents[record], replaced)
         write_wheel(wheel, infos, contents)
-    for path in sorted(directory.iterdir()):
-        print(f"staged {target} sidecar {path.name}")
+    _fail_on(expected_sidecars(target, staged_names(target, directory)))
+    for path in sorted(directory.rglob("*")):
+        if path.is_file() and ".dSYM/" not in path.relative_to(directory).as_posix():
+            print(f"staged {target} sidecar {path.relative_to(directory).as_posix()}")
+        elif path.suffix == ".dSYM":
+            print(f"staged {target} sidecar {path.name}")
     return directory
+
+
+def staged_names(target: str, directory: Path) -> list[str]:
+    if target.endswith("-windows-msvc"):
+        return windows_pdbs(directory)
+    return sorted(p.name for p in directory.iterdir())
 
 
 def expected_sidecars(target: str, names: Sequence[str]) -> list[str]:
@@ -384,8 +416,7 @@ def expected_sidecars(target: str, names: Sequence[str]) -> list[str]:
     elif target.endswith("-apple-darwin"):
         wanted = {"bosn.dSYM", "_native.abi3.so.dSYM"}
     else:
-        pdbs = [n for n in names if n.endswith(".pdb")]
-        if len(pdbs) == 2 and len(names) == 2:
+        if len(names) == 2 and all(n.endswith(".pdb") for n in names):
             return []
         return [f"{target}: want two .pdb, got {list(names)}"]
     missing = sorted(wanted - set(names))
@@ -410,7 +441,7 @@ def verify(symbols: Path, tag: str) -> list[str]:
         if not directory.is_dir():
             problems.append(f"{target}: no debug-symbol sidecars were staged")
             continue
-        problems += expected_sidecars(target, sorted(p.name for p in directory.iterdir()))
+        problems += expected_sidecars(target, staged_names(target, directory))
     version_of(tag)
     return problems
 

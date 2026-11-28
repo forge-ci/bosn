@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import tomllib
 
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ci"))
 import debug_formats as fmt  # noqa: E402
 import stage_debug_symbols as symbols  # noqa: E402
+from stage_debug_symbols import Member  # noqa: E402
 
 LINUX = "x86_64-unknown-linux-gnu"
 HAVE_TOOLS = all(shutil.which(t) for t in ("cc", "objcopy", "strip"))
@@ -115,6 +117,36 @@ class ReleaseSetTests(unittest.TestCase):
             self.assertTrue(any("x86_64-apple-darwin" in p for p in problems))
             with self.assertRaises(symbols.SymbolsError):
                 symbols.package(root, "v0.1.0", root / "dist")
+
+    def test_windows_pdbs_with_one_recorded_name_both_ship(self):
+        # Run 46189555400: the CLI and the extension both record
+        # bosn_native.pdb, and a flat layout shipped only one of them.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            views = {
+                b"cli": fmt.CodeView(bytes(range(16)), 1, "bosn_native.pdb"),
+                b"ext": fmt.CodeView(bytes(range(1, 17)), 2, "bosn_native.pdb"),
+            }
+            (root / "a.pdb").write_bytes(b"a")
+            members = (Member("bosn-0.1.0.data/scripts/bosn.exe"), Member("bosn/_native.pyd"))
+            contents = {members[0].name: b"cli", members[1].name: b"ext"}
+            out = root / "symbols" / "x86_64-pc-windows-msvc"
+            out.mkdir(parents=True)
+            with (
+                patch.object(fmt, "pe_codeview", side_effect=lambda data: views[data]),
+                patch.object(symbols, "find_pdb", return_value=root / "a.pdb"),
+            ):
+                symbols.stage_windows(members, contents, out, root)
+            self.assertEqual(
+                symbols.windows_pdbs(out),
+                [
+                    "bosn_native.pdb/030201000504070608090A0B0C0D0E0F1/bosn_native.pdb",
+                    "bosn_native.pdb/0403020106050807090A0B0C0D0E0F102/bosn_native.pdb",
+                ],
+            )
+            self.assertEqual(
+                symbols.expected_sidecars("x86_64-pc-windows-msvc", symbols.windows_pdbs(out)), []
+            )
 
     def test_a_wheel_carrying_a_sidecar_is_refused(self):
         with tempfile.TemporaryDirectory() as temporary:
