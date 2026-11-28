@@ -1,6 +1,6 @@
 # Shared CI tool policy for Bosn (forge-ci/ci.yml#362).
 # Run from a clean committed tree before pushing:
-# uvx --from git+https://github.com/forge-ci/ci.yml@b761450a8eefc9390f97cd08e5f2d294da3d9100 ci-lint local-gate run
+# uvx --from git+https://github.com/forge-ci/ci.yml@2773dbfd8bb5affc633511e79a119d6461a782e9 ci-lint local-gate run
 # The shared verifier proves source checks and provider identity, then writes
 # Local-Gate and per-gate Ci-Attestation trailers. Bosn supplies raw receipts.
 [gate]
