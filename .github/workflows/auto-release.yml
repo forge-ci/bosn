@@ -166,6 +166,19 @@ jobs:
         # The backend requires a provisioned Soldr front door on both hosts.
         run: uv build --wheel --out-dir dist
 
+      # REL-009 (bosn#906): carve the debug info out of the wheel's binaries
+      # into per-target sidecars. Sidecars ship on the GitHub release only; the
+      # wheel keeps stripped binaries and no sidecar file.
+      - name: Split debug symbols into release sidecars
+        shell: bash
+        run: >-
+          python ci/stage_debug_symbols.py stage --wheel "dist/bosn-*.whl"
+          --target "${{ runner.os == 'Windows' && 'x86_64-pc-windows-msvc' || 'x86_64-unknown-linux-gnu' }}" --target-dir "${CARGO_TARGET_DIR:-target}" --out symbols
+
+      - name: The wheel carries no debug symbols or sidecars
+        shell: bash
+        run: python ci/stage_debug_symbols.py check-wheels dist/bosn-*.whl
+
       # Authenticode-sign bosn.exe and _native.pyd inside the Windows wheel
       # (RECORD rewritten) before it is smoke-tested, uploaded, checksummed or
       # published; ci/sign_windows_release.py fails closed on any unsigned PE.
@@ -198,6 +211,13 @@ jobs:
         with:
           name: bosn-wheel-${{ matrix.os }}
           path: dist/bosn-*.whl
+          if-no-files-found: error
+
+      - name: Upload debug-symbol sidecars
+        uses: actions/upload-artifact@v4
+        with:
+          name: bosn-symbols-${{ matrix.os }}
+          path: symbols/
           if-no-files-found: error
 
   darwin-wheel:
@@ -248,12 +268,29 @@ jobs:
         with:
           enable-cache: true
 
+      # rustc's packed Darwin split runs `dsymutil`; expose one on PATH.
+      - name: Expose dsymutil for the Darwin .dSYM sidecar
+        run: python ci/stage_debug_symbols.py ensure-dsymutil --github-path "$GITHUB_PATH" --shim-dir "$RUNNER_TEMP/dsymutil"
+
       - name: Build Darwin wheel on Linux
         env:
           BOSN_WHEEL_TARGET: ${{ matrix.target }}
           PYO3_CROSS_PYTHON_VERSION: "3.10"
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
         run: uv build --wheel --out-dir dist
+
+      # REL-009 (bosn#906): carve the debug info out of the wheel's binaries
+      # into per-target sidecars. Sidecars ship on the GitHub release only; the
+      # wheel keeps stripped binaries and no sidecar file.
+      - name: Split debug symbols into release sidecars
+        shell: bash
+        run: >-
+          python ci/stage_debug_symbols.py stage --wheel "dist/bosn-*.whl"
+          --target "${{ matrix.target }}" --target-dir "${CARGO_TARGET_DIR:-target}" --out symbols
+
+      - name: The wheel carries no debug symbols or sidecars
+        shell: bash
+        run: python ci/stage_debug_symbols.py check-wheels dist/bosn-*.whl
 
       - name: Verify Darwin wheel statically on Linux
         run: >-
@@ -265,6 +302,13 @@ jobs:
         with:
           name: bosn-wheel-${{ matrix.target }}
           path: dist/bosn-*.whl
+          if-no-files-found: error
+
+      - name: Upload debug-symbol sidecars
+        uses: actions/upload-artifact@v4
+        with:
+          name: bosn-symbols-${{ matrix.target }}
+          path: symbols/
           if-no-files-found: error
 
   darwin-hosted-smoke:
@@ -325,6 +369,20 @@ jobs:
       - name: Exactly the four platform wheels, at the tagged version
         run: python ci/verify_release.py wheels --tag "$RELEASE_TAG" dist
 
+      # REL-009: symbols ship on the GitHub release only, never in a wheel.
+      - name: No wheel carries debug symbols or sidecar files
+        run: python ci/stage_debug_symbols.py check-wheels dist/*.whl
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bosn-symbols-*
+          path: symbols
+          merge-multiple: true
+
+      # A missing sidecar for any release target fails the release here.
+      - name: Package one symbols archive per target
+        run: python ci/stage_debug_symbols.py package --symbols symbols --tag "$RELEASE_TAG" --out symbols-dist
+
       - name: Download the desktop archive from the exact full CI run
         uses: actions/download-artifact@v4
         with:
@@ -338,6 +396,11 @@ jobs:
           RELEASE_SHA: ${{ needs.guard.outputs.sha }}
         run: |
           python ci/widget_artifact.py verify "widget-dist/bosn-widget-${RELEASE_TAG}-x86_64-unknown-linux-gnu.tar.gz" --version "${RELEASE_TAG#v}" --source-sha "$RELEASE_SHA"
+
+      - name: Checksum every release asset into SHA256SUMS
+        run: >-
+          python ci/stage_debug_symbols.py checksums --out symbols-dist/SHA256SUMS
+          dist/*.whl symbols-dist/*.tar.zst widget-dist/*
 
       - name: Package metadata renders on PyPI
         run: uv run --no-project --with twine twine check --strict dist/*
@@ -362,6 +425,12 @@ jobs:
         with:
           name: bosn-desktop-${{ env.RELEASE_TAG }}
           path: widget-dist/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bosn-symbols-release-${{ env.RELEASE_TAG }}
+          path: symbols-dist/*
           if-no-files-found: error
 
   publish-pypi:
@@ -446,6 +515,11 @@ jobs:
           name: bosn-desktop-${{ env.RELEASE_TAG }}
           path: widget-dist
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: bosn-symbols-release-${{ env.RELEASE_TAG }}
+          path: symbols-dist
+
       # The tag is created here, by `--target`, after the guard's full-CI check.
       - name: Create, or verify the existing release's assets
         shell: bash
@@ -458,11 +532,11 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             existing="$(mktemp -d)"
             gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$existing"
-            for asset in dist/*.whl widget-dist/*; do
+            for asset in dist/*.whl widget-dist/* symbols-dist/*; do
               cmp "$asset" "$existing/$(basename "$asset")"
             done
           else
-            gh release create "$RELEASE_TAG" dist/*.whl widget-dist/* \
+            gh release create "$RELEASE_TAG" dist/*.whl widget-dist/* symbols-dist/* \
               --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SHA" --generate-notes
           fi
           if [[ "$PYPI_RESULT" == "skipped" ]]; then

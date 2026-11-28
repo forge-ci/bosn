@@ -589,6 +589,21 @@ jobs:
         if: needs.select-tier.outputs.full == 'true'
         run: uv build --wheel --out-dir dist
 
+      # REL-009 (bosn#906): carve the debug info out of the wheel's binaries
+      # into per-target sidecars. Sidecars ship on the GitHub release only; the
+      # wheel keeps stripped binaries and no sidecar file.
+      - name: Split debug symbols into release sidecars
+        if: needs.select-tier.outputs.full == 'true'
+        shell: bash
+        run: >-
+          python ci/stage_debug_symbols.py stage --wheel "dist/bosn-*.whl"
+          --target "${{ runner.os == 'Windows' && 'x86_64-pc-windows-msvc' || 'x86_64-unknown-linux-gnu' }}" --target-dir "${CARGO_TARGET_DIR:-target}" --out symbols
+
+      - name: The wheel carries no debug symbols or sidecars
+        if: needs.select-tier.outputs.full == 'true'
+        shell: bash
+        run: python ci/stage_debug_symbols.py check-wheels dist/bosn-*.whl
+
       - name: Install and smoke-test platform wheel outside the checkout
         if: needs.select-tier.outputs.full == 'true'
         run: python ci/verify_installed_wheel.py "dist/bosn-*.whl"
@@ -682,6 +697,11 @@ jobs:
         with:
           enable-cache: true
 
+      # rustc's packed Darwin split runs `dsymutil`; expose one on PATH.
+      - name: Expose dsymutil for the Darwin .dSYM sidecar
+        if: needs.select-tier.outputs.full == 'true'
+        run: python ci/stage_debug_symbols.py ensure-dsymutil --github-path "$GITHUB_PATH" --shim-dir "$RUNNER_TEMP/dsymutil"
+
       - name: Build Darwin wheel on Linux
         if: needs.select-tier.outputs.full == 'true'
         env:
@@ -689,6 +709,21 @@ jobs:
           PYO3_CROSS_PYTHON_VERSION: "3.10"
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
         run: uv build --wheel --out-dir dist
+
+      # REL-009 (bosn#906): carve the debug info out of the wheel's binaries
+      # into per-target sidecars. Sidecars ship on the GitHub release only; the
+      # wheel keeps stripped binaries and no sidecar file.
+      - name: Split debug symbols into release sidecars
+        if: needs.select-tier.outputs.full == 'true'
+        shell: bash
+        run: >-
+          python ci/stage_debug_symbols.py stage --wheel "dist/bosn-*.whl"
+          --target "${{ matrix.target }}" --target-dir "${CARGO_TARGET_DIR:-target}" --out symbols
+
+      - name: The wheel carries no debug symbols or sidecars
+        if: needs.select-tier.outputs.full == 'true'
+        shell: bash
+        run: python ci/stage_debug_symbols.py check-wheels dist/bosn-*.whl
 
       - name: Verify Darwin wheel statically on Linux
         if: needs.select-tier.outputs.full == 'true'
