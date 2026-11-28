@@ -488,7 +488,7 @@ _COMMANDS = {
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
     staging = commands.add_parser("stage", help="split one wheel's symbols into sidecars")
     staging.add_argument("--wheel", required=True)
