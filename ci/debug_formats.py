@@ -235,3 +235,24 @@ def pdb_guid(data: bytes) -> bytes:
     if len(info) < 28:
         raise FormatError("truncated PDB info stream")
     return info[12:28]
+
+
+LC_SEGMENT_64 = 0x19
+
+
+def macho_section_size(data: bytes, name: str) -> int:
+    """Total size of every Mach-O section called ``name`` (0 when absent)."""
+    macho_uuid(data)  # validates the header
+    (ncmds,) = struct.unpack_from("<I", data, 16)
+    offset, total = 32, 0
+    for _ in range(ncmds):
+        command, size = struct.unpack_from("<II", data, offset)
+        if command == LC_SEGMENT_64:
+            (nsects,) = struct.unpack_from("<I", data, offset + 64)
+            for index in range(nsects):
+                base = offset + 72 + index * 80
+                sectname = data[base : base + 16].rstrip(b"\x00").decode("ascii", "replace")
+                if sectname == name:
+                    total += struct.unpack_from("<Q", data, base + 40)[0]
+        offset += size
+    return total

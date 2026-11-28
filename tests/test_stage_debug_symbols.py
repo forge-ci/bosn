@@ -163,6 +163,19 @@ class FormatTests(unittest.TestCase):
         header = struct.pack("<IiiIIIII", fmt.MACHO_64_MAGIC, 0, 0, 2, 1, len(command), 0, 0)
         self.assertEqual(fmt.macho_uuid(header + command), uuid)
 
+    def test_macho_line_table_size(self):
+        uuid = bytes(range(16))
+        uuid_command = struct.pack("<II", fmt.LC_UUID, 24) + uuid
+        section = b"__debug_line".ljust(16, b"\0") + b"__DWARF".ljust(16, b"\0")
+        section += struct.pack("<QQ", 0, 1234).ljust(48, b"\0")
+        segment = struct.pack("<II", fmt.LC_SEGMENT_64, 72 + 80) + b"__DWARF".ljust(16, b"\0")
+        segment += bytes(40) + struct.pack("<II", 1, 0) + section
+        commands = uuid_command + segment
+        header = struct.pack("<IiiIIIII", fmt.MACHO_64_MAGIC, 0, 0, 10, 2, len(commands), 0, 0)
+        self.assertEqual(fmt.macho_section_size(header + commands, "__debug_line"), 1234)
+        bare = struct.pack("<IiiIIIII", fmt.MACHO_64_MAGIC, 0, 0, 10, 1, 24, 0, 0)
+        self.assertEqual(fmt.macho_section_size(bare + uuid_command, "__debug_line"), 0)
+
     def test_pdb_guid(self):
         block = 512
         guid = bytes(range(16, 32))

@@ -238,6 +238,17 @@ def _dsym_uuids(bundle: Path) -> list[bytes]:
     return uuids
 
 
+def dsym_line_tables(bundle: Path) -> int:
+    """Bytes of DWARF line tables in a .dSYM: what a backtrace needs."""
+    total = 0
+    for dwarf in dsym_dwarf_files(bundle):
+        try:
+            total += fmt.macho_section_size(dwarf.read_bytes(), "__debug_line")
+        except fmt.FormatError:
+            continue
+    return total
+
+
 def find_dsym(target_dir: Path, target: str, uuid: bytes) -> Path | None:
     """The Cargo-written .dSYM for ``uuid`` anywhere under the target tree."""
     for bundle in sorted(target_dir.rglob("*.dSYM")):
@@ -263,8 +274,7 @@ def darwin_dsym(binary: Path, target_dir: Path, target: str, scratch: Path) -> P
         raise SymbolsError("no dsymutil found; the Darwin .dSYM sidecar cannot be built")
     bundle = scratch / f"{binary.name}.dSYM"
     run_tool([tool, str(binary), "-o", str(bundle)])
-    dwarf = dsym_dwarf_files(bundle)
-    if uuid not in _dsym_uuids(bundle) or not dwarf or dwarf[0].stat().st_size < 4096:
+    if uuid not in _dsym_uuids(bundle) or not dsym_line_tables(bundle):
         raise SymbolsError(
             f"no .dSYM with DWARF for UUID {uuid.hex()} under {target_dir}; Darwin builds "
             'must use split-debuginfo = "packed" with dsymutil on PATH'
@@ -289,6 +299,10 @@ def stage_darwin(
             original.write_bytes(data)
             bundle = darwin_dsym(original, target_dir, target, Path(temporary))
             destination = out / f"{member.basename}.dSYM"
+            lines = dsym_line_tables(bundle)
+            if not lines:
+                raise SymbolsError(f"{bundle} has no DWARF line tables")
+            print(f"{member.basename}: {bundle.name} has {lines} bytes of line tables")
             shutil.copytree(bundle, destination)
             (dwarf,) = dsym_dwarf_files(destination)
             dwarf.rename(dwarf.with_name(member.basename))
