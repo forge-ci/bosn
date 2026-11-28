@@ -264,11 +264,26 @@ def _build_native_cli() -> None:
         # Compiler diagnostics remain rendered on inherited stderr.
         native_cli = _run_native_build(command)
     _assert_target_magic(native_cli, target)
+    _stash_native_pdb(native_cli)
     rmtree(_WHEEL_DATA, ignore_errors=True)
     destination = _WHEEL_NATIVE_DIRECTORY / _command_name()
     destination.parent.mkdir(parents=True, exist_ok=True)
     copy2(native_cli, destination)
     chmod(destination, native_cli.stat().st_mode)
+
+
+# REL-009: on MSVC the CLI bin and the cdylib both write `bosn_native.pdb`, so
+# maturin's extension build overwrites the CLI's PDB. Keep a copy for
+# ci/stage_debug_symbols.py, which matches every PDB to its image by GUID.
+_NATIVE_SYMBOLS = _ROOT / ".bosn-build" / "native-symbols"
+
+
+def _stash_native_pdb(native_cli: Path) -> None:
+    rmtree(_NATIVE_SYMBOLS, ignore_errors=True)
+    pdb = native_cli.with_name(native_cli.stem.replace("-", "_") + ".pdb")
+    if pdb.is_file():
+        _NATIVE_SYMBOLS.mkdir(parents=True, exist_ok=True)
+        copy2(pdb, _NATIVE_SYMBOLS / pdb.name)
 
 
 def _run_native_build(command: list[str]) -> Path:

@@ -302,18 +302,27 @@ def stage_darwin(
     return replaced
 
 
+# bosn_build_backend.py stashes the CLI's PDB here before maturin overwrites it.
+NATIVE_SYMBOLS = Path(".bosn-build/native-symbols")
+
+
 def find_pdb(target_dir: Path, codeview: fmt.CodeView) -> Path:
     recorded = Path(codeview.pdb_path.replace("\\", os.sep))
     candidates = [recorded] if recorded.is_absolute() else []
-    release = target_dir / "release"
-    candidates += sorted(release.glob("*.pdb")) + sorted(release.glob("deps/*.pdb"))
+    candidates += sorted(NATIVE_SYMBOLS.glob("*.pdb")) + sorted(target_dir.rglob("*.pdb"))
+    seen = []
     for candidate in candidates:
         try:
-            if candidate.is_file() and fmt.pdb_guid(candidate.read_bytes()) == codeview.guid:
-                return candidate
+            if candidate.is_file():
+                guid = fmt.pdb_guid(candidate.read_bytes())
+                if guid == codeview.guid:
+                    return candidate
+                seen.append(f"{candidate}={guid.hex()}")
         except fmt.FormatError:
             continue
-    raise SymbolsError(f"no .pdb under {release} matches {codeview.pdb_path}")
+    raise SymbolsError(
+        f"no .pdb matches {codeview.pdb_path} GUID {codeview.guid.hex()}; saw {seen}"
+    )
 
 
 def stage_windows(
