@@ -19,15 +19,22 @@ fn every_kind_has_a_golden_fixture_that_round_trips() {
     for kind in KINDS {
         let text = read(&fixtures.join(format!("{kind}.json")));
         let golden: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let envelope: Envelope = serde_json::from_str(&text)
-            .unwrap_or_else(|e| panic!("{kind}: {e}"));
+        let envelope: Envelope =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{kind}: {e}"));
         assert_eq!(envelope.kind(), *kind);
-        assert!(matches!(envelope.body, Body::Known(_)), "{kind} parsed as unknown");
+        assert!(
+            matches!(envelope.body, Body::Known(_)),
+            "{kind} parsed as unknown"
+        );
         let back = serde_json::to_value(&envelope).unwrap();
         assert_eq!(back, golden, "{kind} does not round-trip");
     }
     let count = std::fs::read_dir(&fixtures).unwrap().count();
-    assert_eq!(count, KINDS.len(), "a fixture exists for a kind KINDS does not list");
+    assert_eq!(
+        count,
+        KINDS.len(),
+        "a fixture exists for a kind KINDS does not list"
+    );
 }
 
 #[test]
@@ -59,21 +66,15 @@ fn a_malformed_known_kind_is_an_error_not_an_unknown_kind() {
     assert!(serde_json::from_str::<Envelope>(line).is_err());
 }
 
-fn check_generated(relative: &str, generated: &str) {
-    let path = crate_dir().join(relative);
-    if std::env::var_os("FORGE_EVENTS_UPDATE").is_some() {
-        std::fs::write(&path, generated).unwrap();
-    }
-    let published = std::fs::read_to_string(&path).unwrap_or_default();
-    assert!(
-        published == generated,
-        "crates/forge-events/{relative} is stale; rerun with FORGE_EVENTS_UPDATE=1"
-    );
-}
-
-/// `FORGE_EVENTS_UPDATE=1 soldr cargo test -p forge-events` rewrites both.
+/// `soldr cargo run -p forge-events --example regenerate` rewrites them.
 #[test]
 fn generated_schema_and_typescript_match_the_checked_in_copies() {
-    check_generated("schema/forge-events.schema.json", &forge_events::schema_json());
-    check_generated("ts/src/types.ts", &forge_events::typescript());
+    for (relative, generate) in forge_events::GENERATED {
+        let published = std::fs::read_to_string(crate_dir().join(relative)).unwrap_or_default();
+        assert!(
+            published == generate(),
+            "crates/forge-events/{relative} is stale; rerun \
+             `soldr cargo run -p forge-events --example regenerate`"
+        );
+    }
 }

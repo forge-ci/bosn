@@ -1,0 +1,12 @@
+{
+  "name": "@forge-ci/events",
+  "version": "0.1.0",
+  "description": "Types and a small SSE client for the forge-ci fleet event feed (generated from the forge-events crate).",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": ["src"]
+}
