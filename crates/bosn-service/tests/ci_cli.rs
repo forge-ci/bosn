@@ -381,6 +381,8 @@ fn daemon_drops_inherited_process_ownership_before_serving() {
             "RUNNING_PROCESS_ORIGINATOR",
             format!("CLUD:{}", std::process::id()),
         )
+        .env("CLUD_SESSION_ID", "test-session")
+        .env("CODEX_THREAD_ID", "test-thread")
         .spawn()
         .unwrap();
     let started = Instant::now();
@@ -395,12 +397,14 @@ fn daemon_drops_inherited_process_ownership_before_serving() {
     let _ = child.kill();
     child.wait().unwrap();
     assert!(socket.exists(), "daemon did not start within 15 seconds");
+    let entries = environment.unwrap();
     assert!(
-        !environment
-            .unwrap()
-            .split(|byte| *byte == 0)
-            .any(|entry| { entry.starts_with(b"RUNNING_PROCESS_ORIGINATOR=") }),
-        "daemon inherited its launcher's process ownership"
+        !entries.split(|byte| *byte == 0).any(|entry| {
+            entry.starts_with(b"RUNNING_PROCESS_ORIGINATOR=")
+                || entry.starts_with(b"CLUD_")
+                || entry.starts_with(b"CODEX_")
+        }),
+        "daemon inherited its launcher's process ownership or session markers"
     );
 }
 

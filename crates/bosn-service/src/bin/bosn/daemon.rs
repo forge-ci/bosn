@@ -197,22 +197,23 @@ pub(crate) fn run_daemon(mut arguments: impl Iterator<Item = std::ffi::OsString>
     }
 }
 
-pub(super) const ORIGINATOR_ENV: &str = "RUNNING_PROCESS_ORIGINATOR";
-
 #[cfg(unix)]
 fn clear_daemon_originator() {
     use std::os::unix::process::CommandExt;
 
-    if std::env::var_os(ORIGINATOR_ENV).is_none() {
+    let markers = bosn_service::session_env::markers(std::env::vars_os());
+    if markers.is_empty() {
         return;
     }
     // The initial environment remains visible in /proc after unsetenv.
     // Replace this image before starting workers, preserving the daemon PID.
     let result = std::env::current_exe().map(|exe| {
-        std::process::Command::new(exe)
-            .args(std::env::args_os().skip(1))
-            .env_remove(ORIGINATOR_ENV)
-            .exec()
+        let mut command = std::process::Command::new(exe);
+        command.args(std::env::args_os().skip(1));
+        for name in &markers {
+            command.env_remove(name);
+        }
+        command.exec()
     });
     let error = match result {
         Ok(error) | Err(error) => error,
@@ -225,8 +226,8 @@ fn clear_daemon_originator() {
 
 #[cfg(windows)]
 fn clear_daemon_originator() {
-    // SAFETY: Removing an environment variable is safe on Windows.
-    unsafe { std::env::remove_var(ORIGINATOR_ENV) };
+    // SAFETY: called at startup before any runtime or worker threads exist.
+    unsafe { bosn_service::session_env::scrub() };
 }
 
 /// A disabled state directory (#670) exits cleanly, so the unit's `Restart=on-failure`
