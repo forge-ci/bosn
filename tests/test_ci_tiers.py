@@ -93,17 +93,13 @@ def test_required_status_names_remain() -> None:
     jobs = CI["jobs"]
     assert "lint-no-macos-runners" not in jobs  # folded into `lint` (ci/lint.py)
     assert jobs["rust"]["name"] == "Rust workspace (locked tests)"
-    # It always runs on PR, queue and dispatch events, except that an attested,
-    # trusted PR head may skip it (GATE-008/010, ci-attestations.yml); a
-    # skipped required check passes. A main push skips it too -- the merge
+    # It always runs on PR, queue and dispatch events: tests are never
+    # attested at ./push (GATE-019). A main push skips it too -- the merge
     # queue proved the tree (forge-ci/ci.yml#432) -- and its remote cache save
     # moved to the push-only cache-writer job.
     # !cancelled() lets it run hosted when the forge pool selector is skipped
     # (routing off) or failed; verify must still pass.
-    assert jobs["rust"]["if"] == (
-        "${{ !cancelled() && needs.verify.result == 'success'"
-        " && needs.verify.outputs.skip_rust != 'true' }}"
-    )
+    assert jobs["rust"]["if"] == ("${{ !cancelled() && needs.verify.result == 'success' }}")
 
 
 def test_native_backend_and_compiler_fixtures_have_provisioned_tools() -> None:

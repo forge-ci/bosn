@@ -93,7 +93,6 @@ jobs:
       trust_reason: ${{ steps.verify.outputs.trust_reason }}
       # GATE-010: true only when the head passes [gate.trust] and attests
       # every gate ci-attestations.yml maps to the job (never in shadow).
-      skip_rust: ${{ steps.verify.outputs.skip_rust }}
       skip_lint: ${{ steps.verify.outputs.skip_lint }}
     steps:
       - name: Checkout source
@@ -106,7 +105,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forge-ci/ci.yml
-          ref: b761450a8eefc9390f97cd08e5f2d294da3d9100
+          ref: 8774959be58a4cc1cd1c1dd006616a50103ff8ba
           path: .ci-lint
           persist-credentials: false
           sparse-checkout: ci_lint
@@ -186,7 +185,6 @@ jobs:
           save-cache: auto
           # This job is push-only and push only fires for branches: [main].
           save-cache-remote: auto
-          key: ${{ env.ACT && 'auto' || '' }}
           target-cache: false
           cargo-registry-cache: false
           prebuild-deps: none
@@ -226,7 +224,6 @@ jobs:
           save-cache: auto
           # This job is push-only and push only fires for branches: [main].
           save-cache-remote: auto
-          key: ${{ env.ACT && 'auto' || '' }}
           target-cache: false
           cargo-registry-cache: true
           # Restore dependency build outputs, including vendored OpenSSL C
@@ -249,7 +246,9 @@ jobs:
     # GATE-002: verify before spending a runner. Local replay exercises the
     # signal path with routing unset, which selects hosted without a network call.
     needs: [verify]
-    if: ${{ github.event_name != 'pull_request' && vars.FORGE_POOL_LEASE_CLASS == '' }}
+    # Same-repository PRs select through signal (the ledger declines
+    # pull_request): tests run here, not at ./push (ci.yml GATE-019).
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && vars.FORGE_POOL_LEASE_CLASS == '') }}
     # forge-quick through the kill switch (RUN-004).
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
@@ -268,13 +267,15 @@ jobs:
           labels: ${{ inputs.pool_route != 'hosted' && (vars.FORGE_POOL_LABELS || (inputs.forge_pool && '["self-hosted","forge-pool"]' || '')) || '' }}
           fallback: ubuntu-latest
           source: signal
-          count-room: "false"
+          # A PR counts the dispatchers' spare room: the dispatcher starts a
+          # runner for it.
+          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
 
   reserve-pool:
     name: Reserve runner
     needs: [verify]
     # Local replay selects hosted because it has no GitHub OIDC issuer.
-    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.pool_route != 'hosted') && github.event_name != 'pull_request' && needs.verify.outputs.skip_rust != 'true' && vars.FORGE_POOL_LEASE_CLASS != '' && (vars.FORGE_POOL_LABELS != '' || inputs.forge_pool) }}
+    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.pool_route != 'hosted') && github.event_name != 'pull_request' && vars.FORGE_POOL_LEASE_CLASS != '' && (vars.FORGE_POOL_LABELS != '' || inputs.forge_pool) }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     permissions:
@@ -295,12 +296,12 @@ jobs:
   rust:
     name: Rust workspace (locked tests)
     needs: [verify, pool, reserve-pool]
-    # GATE-008/010: skipped only for an attested, trusted PR head.
-    # Main pushes and the nightly schedule run it too (full tier).
+    # GATE-019: tests are never attested at ./push, so this always runs on
+    # PRs (on the pool for same-repository PRs). Main pushes and the nightly schedule run it too (full tier).
     # Its remote cache save moved to the push-only `cache-writer` job.
     # !cancelled(): also runs (hosted) when the pool selector was skipped
     # (routing off) or failed; verify must still have passed.
-    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.verify.outputs.skip_rust != 'true' }}
+    if: ${{ !cancelled() && needs.verify.result == 'success' }}
     # Read the selector only when it ran: act replays expose a skipped job's
     # unevaluated output template.
     runs-on: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && needs.reserve-pool.result == 'success' && fromJSON(needs.reserve-pool.outputs.runs-on) || needs.pool.result == 'success' && fromJSON(needs.pool.outputs.runs-on) || 'ubuntu-latest' }}
@@ -332,7 +333,6 @@ jobs:
           # saves per source so workspace units accumulate (#503). On GitHub it
           # saved ancestor keys that no restore read without pinned trusted
           # writers (0 of 349 hits, #756), so GitHub keeps the lockfile key.
-          key: ${{ env.ACT && 'auto' || '' }}
           target-cache: false
           cargo-registry-cache: false
           prebuild-deps: none
@@ -494,7 +494,6 @@ jobs:
           save-cache: auto
           save-cache-remote: ${{ github.ref == 'refs/heads/main' && 'auto' || 'false' }}
           # Automatic key under act only, as in the rust job (#503, #756).
-          key: ${{ env.ACT && 'auto' || '' }}
           target-cache: false
           cargo-registry-cache: true
           # Restore dependency build outputs, including vendored OpenSSL C

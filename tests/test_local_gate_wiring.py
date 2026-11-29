@@ -30,59 +30,31 @@ LINT_WORDS = (
 def test_lint_never_runs_under_bosn() -> None:
     """Lint never runs under bosn; soldr lint only.
 
-    The host soldr lanes `lint` and `lint-widget` are the only lint lanes and
-    never touch bosn. No bosn task lints, and no workflow job a bosn lane
-    replays holds a lint step.
+    The host soldr lanes `lint` and `lint-widget` are the only gate lanes and
+    never touch bosn. No bosn task lints.
     """
-    lint_lanes = {name: lane for name, lane in GATE["lanes"].items() if "lint" in name}
-    assert set(lint_lanes) == {"lint", "lint-widget"}
-    for name, lane in lint_lanes.items():
+    assert set(GATE["lanes"]) == {"lint", "lint-widget"}
+    for name, lane in GATE["lanes"].items():
         assert lane["run"][:4] == ["soldr", "lint", "rust", "--check"], name
         assert "bosn" not in lane["tools"] and "bosn" not in lane["run"], name
+    assert GATE["run"] == GATE["lanes"]["lint"]["run"]
     bosn = tomllib.loads((ROOT / "bosn.toml").read_text(encoding="utf-8"))
     for name, task in bosn["task"].items():
         assert "lint" not in name, name
         assert not any(word in task["cmd"] for word in LINT_WORDS), name
-    replayed = {item["job"] for item in GATE["replay"]["selections"]}
-    for job in replayed:
-        for step in WORKFLOW["jobs"][job]["steps"]:
-            run = step.get("run", "")
-            assert not any(word in run for word in LINT_WORDS), (job, step.get("name"))
-    for name, lane in GATE["lanes"].items():
-        if lane["run"][0] == "bosn":
-            assert lane["run"][lane["run"].index("--job") + 1] in replayed, name
-    assert "lint" not in replayed and "lint" not in {
-        job["source-job"].split(":", 1)[1] for job in GATE["replay"]["jobs"]
-    }
 
 
-def test_every_declared_lane_runs_a_source_bound_isolated_replay() -> None:
-    lanes = {name: lane for name, lane in GATE["lanes"].items() if lane["run"][0] != "soldr"}
-    assert set(lanes) == {"rust", "tests"}
-    assert GATE["run"][:3] == ["bosn", "ci", "run"]
-    replay = GATE["replay"]
-    assert replay["qualified"] and replay["report-source"] == "stdout"
-    assert replay["provider-query"] == ["bosn", "ci", "runners", "list", "--json"]
-    for name, lane in lanes.items():
-        command = lane["run"]
-        assert command[:3] == ["bosn", "ci", "run"]
-        selection = next(item for item in replay["selections"] if item["lane"] == name)
-        assert command[command.index("--job") + 1] == selection["job"]
-        assert command[command.index("--event") + 1] == selection["event"]
-        assert command[command.index("--input") + 1] == f"tier={selection['inputs']['tier']}"
-        assert "--ci-output" in command and "verify:skip_rust" in command
-    assert all("steps" not in job and "key" not in job for job in replay["jobs"])
-    requested = {
-        command[index + 1]
-        for lane in lanes.values()
-        for command in [lane["run"]]
-        for index, token in enumerate(command)
-        if token == "--ci-output"
-    }
-    full = GATE["run"]
-    assert requested <= {
-        full[index + 1] for index, token in enumerate(full) if token == "--ci-output"
-    }
+def test_the_push_attests_lint_only() -> None:
+    """GATE-019: no test gate, no test lane, no replay; CI runs the tests."""
+    assert "replay" not in GATE
+    definition = yaml.safe_load((ROOT / "ci-attestations.yml").read_text(encoding="utf-8"))
+    assert all(not path.endswith("/test") for path in definition["gates"])
+    assert list(definition["jobs"]) == ["ci.yml:lint"]
+    assert definition["lanes"] == {"lint": {"stage": "lint", "run": ["python3", "ci/push_gate.py"]}}
+    push = (ROOT / "push").read_text(encoding="utf-8")
+    assert '"prooft", "--push", *sys.argv[1:]' in push
+    for flag in ("--test", "--no-lint"):
+        assert flag not in push, flag
 
 
 def test_the_remote_lint_job_runs_the_host_lint_lanes() -> None:
@@ -109,8 +81,9 @@ def test_the_remote_lint_job_runs_the_host_lint_lanes() -> None:
 
 
 def test_the_isolation_guards_refuse_a_bare_host_and_the_image_lifts_them() -> None:
-    marker = GATE["isolation"]["marker"]
-    for guard in (ROOT / GATE["isolation"]["guard"], ROOT / "ci" / "test_guard.sh"):
+    assert "isolation" not in GATE, "the lint-only gate runs no tests (GATE-019)"
+    marker = "BOSN_TEST_ISOLATED"
+    for guard in (ROOT / "tests" / "conftest.py", ROOT / "ci" / "test_guard.sh"):
         text = guard.read_text(encoding="utf-8")
         assert marker in text and ('"CI"' in text or "CI:-" in text), guard
     assert f"ENV {marker}=1" in (ROOT / "docker" / "test.Dockerfile").read_text(encoding="utf-8")
