@@ -148,6 +148,14 @@ living implementation spec.
   ≥ 2.39), Windows x86_64, and both Darwin targets. No sdist: building Bosn from source
   needs the Rust toolchain and the staging backend, so an unsupported platform should get
   "no matching distribution" rather than a failed compile.
+- **Debug symbols ship as GitHub release sidecars only (REL-009, #906).** `[profile.release]`
+  keeps `debug = "line-tables-only"`, `strip = "none"` and `split-debuginfo = "off"`; the
+  backend sets `packed` for Darwin targets. After `uv build`, `ci/stage_debug_symbols.py stage`
+  carves each wheel binary (Linux `objcopy --only-keep-debug` / `strip --strip-debug` /
+  `--add-gnu-debuglink`, macOS UUID-matched `.dSYM` + `strip -x`, Windows GUID-matched `.pdb`).
+  The release attaches one `bosn-v<version>-<triple>-symbols.tar.zst` per target, all listed
+  in `SHA256SUMS`. A missing sidecar fails `collect`, and `check-wheels` fails any wheel that
+  carries DWARF or a `.debug`/`.dSYM`/`.pdb`/`-symbols.tar.zst` file: symbols never go to PyPI.
 - **PyPI uses trusted publishing** (OIDC), like kernal-api's crates.io release: no PyPI
   token is stored. It needs `vars.PUBLISH_PYPI == 'true'` and the pypi.org trusted
   publisher for `bosn`: repository `forge-ci/bosn`, workflow `auto-release.yml`,

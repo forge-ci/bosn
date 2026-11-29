@@ -43,6 +43,7 @@ _WHEEL_DATA = _ROOT / ".bosn-build" / "wheel-data"
 # (crates/bosn-python/Cargo.toml), so the binary needs no sidecars or rpath.
 _WHEEL_NATIVE_DIRECTORY = _WHEEL_DATA / "scripts"
 _MACHO_64_MAGIC = 0xFEEDFACF
+_SPLIT_DEBUGINFO = "CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO"
 _MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
 _MAX_ARTIFACT_RECORD_BYTES = 1024 * 1024
 
@@ -146,11 +147,19 @@ def _cross_pyo3_environment(target: _DarwinTarget | None) -> Iterator[None]:
     old_deployment = environ.get("MACOSX_DEPLOYMENT_TARGET")
     # Maturin sets this for its own cargo call in some modes, but the CLI is a
     # separate build.  Set it here for both calls and restore the caller's env.
+    old_split = environ.get(_SPLIT_DEBUGINFO)
     environ["PYO3_CROSS_PYTHON_VERSION"] = "3.10"
     environ.setdefault("MACOSX_DEPLOYMENT_TARGET", target.deployment_target)
+    # REL-009: Darwin symbols ship as a .dSYM sidecar; Cargo's packed split runs
+    # dsymutil. Linux keeps `off` for the post-link carve-out (Cargo.toml).
+    environ[_SPLIT_DEBUGINFO] = "packed"
     try:
         yield
     finally:
+        if old_split is None:
+            environ.pop(_SPLIT_DEBUGINFO, None)
+        else:
+            environ[_SPLIT_DEBUGINFO] = old_split
         if old_version is None:
             environ.pop("PYO3_CROSS_PYTHON_VERSION", None)
         else:
@@ -255,11 +264,26 @@ def _build_native_cli() -> None:
         # Compiler diagnostics remain rendered on inherited stderr.
         native_cli = _run_native_build(command)
     _assert_target_magic(native_cli, target)
+    _stash_native_pdb(native_cli)
     rmtree(_WHEEL_DATA, ignore_errors=True)
     destination = _WHEEL_NATIVE_DIRECTORY / _command_name()
     destination.parent.mkdir(parents=True, exist_ok=True)
     copy2(native_cli, destination)
     chmod(destination, native_cli.stat().st_mode)
+
+
+# REL-009: on MSVC the CLI bin and the cdylib both write `bosn_native.pdb`, so
+# maturin's extension build overwrites the CLI's PDB. Keep a copy for
+# ci/stage_debug_symbols.py, which matches every PDB to its image by GUID.
+_NATIVE_SYMBOLS = _ROOT / ".bosn-build" / "native-symbols"
+
+
+def _stash_native_pdb(native_cli: Path) -> None:
+    rmtree(_NATIVE_SYMBOLS, ignore_errors=True)
+    pdb = native_cli.with_name(native_cli.stem.replace("-", "_") + ".pdb")
+    if pdb.is_file():
+        _NATIVE_SYMBOLS.mkdir(parents=True, exist_ok=True)
+        copy2(pdb, _NATIVE_SYMBOLS / pdb.name)
 
 
 def _run_native_build(command: list[str]) -> Path:
