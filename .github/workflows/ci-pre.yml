@@ -23,6 +23,10 @@ name: CI Pre
 
 on:
   workflow_call:
+    inputs:
+      pool-unavailable:
+        description: Whether Signal confirmed the Dell dispatcher pool unavailable.
+        type: string
 
 permissions:
   contents: read
@@ -35,7 +39,7 @@ jobs:
   attestations:
     name: Publish ci-attestations
     if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@v4
@@ -107,7 +111,7 @@ jobs:
   cache-maint:
     name: Cache janitor
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 5
     # One sweep at a time, repo-wide; a running sweep is never cancelled.
     concurrency:
