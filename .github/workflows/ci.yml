@@ -31,15 +31,6 @@ on:
       commit_sha:
         description: "Candidate commit SHA to check out (required for full)"
         type: string
-      forge_pool:
-        description: "RUN-005 canary: use the forge pool even while FORGE_POOL_LABELS is unset"
-        type: boolean
-        default: false
-      pool_route:
-        description: "Runner allocation for this manual run"
-        type: choice
-        options: [auto, hosted]
-        default: auto
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
@@ -56,9 +47,10 @@ jobs:
   # this cancels the older one. No `needs:`; only the end-of-queue janitor
   # depends on it (local-gate.toml exempts it from verify).
   cancel-superseded:
+    needs: verify
     name: Cancel superseded queue runs
     if: ${{ !cancelled() && github.event_name == 'merge_group' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -84,9 +76,11 @@ jobs:
   # attested heads are the norm.
   verify:
     name: Verify local gate
+    # Attestation and Signal need a runner independent of the Dell pool.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      pool-unavailable: ${{ steps.signal.outputs.pool-unavailable }}
       attested: ${{ steps.verify.outputs.attested }}
       state: ${{ steps.verify.outputs.state }}
       trusted: ${{ steps.verify.outputs.trusted }}
@@ -109,13 +103,30 @@ jobs:
           path: .ci-lint
           persist-credentials: false
           sparse-checkout: ci_lint
+      - name: Check Signal for a Dell pool outage
+        id: signal
+        if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        env:
+          FLEET_ORG: ${{ github.repository_owner }}
+          FLEET_LABELS: ${{ vars.FORGE_POOL_LABELS }}
+        # soldr#4421 reports unavailable only when no matching dispatcher is online and undrained.
+        run: |
+          if curl --fail --silent --show-error --max-time 10 \
+              -o "$RUNNER_TEMP/fleet_route.py" \
+              https://raw.githubusercontent.com/forge-ci/soldr/ba0886d12539ce9f98cd41cbe4c9ed86366a187c/.github/scripts/fleet_route.py; then
+            python3 "$RUNNER_TEMP/fleet_route.py" || echo "::warning::Signal status unknown; queueing on forge-pool"
+          else
+            echo "::warning::Signal status unknown; queueing on forge-pool"
+          fi
       - name: Verify the local-gate attestation and decide attested skips
         id: verify
         run: PYTHONPATH=.ci-lint python3 -m ci_lint local-gate verify --repo . --trust --github-output
 
-  # GATE-010 side entries: publish each valid Ci-Attestation of this commit
-  # as its own tiny lineage-keyed cache entry. Nothing waits on it.
+  # GATE-010 publishes each valid Ci-Attestation to its lineage-keyed cache.
   ci-pre:
+    needs: verify
+    with:
+      pool-unavailable: ${{ needs.verify.outputs.pool-unavailable }}
     uses: ./.github/workflows/ci-pre.yml
     permissions:
       contents: read
@@ -125,7 +136,7 @@ jobs:
   select-tier:
     name: Select CI tier
     needs: [verify]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     outputs:
       tier: ${{ steps.select.outputs.tier }}
       test: ${{ steps.select.outputs.test }}
@@ -163,7 +174,7 @@ jobs:
     name: Cache writer (base zccache family)
     needs: [verify]
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - name: Checkout source
@@ -200,7 +211,7 @@ jobs:
     name: Cache writer (linux-gate suffix)
     needs: [verify]
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - name: Checkout source
@@ -236,66 +247,9 @@ jobs:
       - name: Build the dev-profile wheel without testing
         run: ./install
 
-  # Forge pool (forge-ci/gh-runner docs/pool.md): picks the self-hosted Dell
-  # pool for the Rust workspace job when FORGE_POOL_LABELS is set.
-  # FORGE_POOL_LEASE_CLASS enables broker reservations for ready runners.
-  # pool-select keeps fork PRs and pull_request_target hosted. Unset
-  # FORGE_POOL_LABELS to send the job back to hosted at once.
-  pool:
-    name: Select runner
-    # GATE-002: verify before spending a runner. Local replay exercises the
-    # signal path with routing unset, which selects hosted without a network call.
-    needs: [verify]
-    # Same-repository PRs select through signal (the ledger declines
-    # pull_request): tests run here, not at ./push (ci.yml GATE-019).
-    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && vars.FORGE_POOL_LEASE_CLASS == '') }}
-    # forge-quick through the kill switch (RUN-004).
-    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 2
-    outputs:
-      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
-    steps:
-      # No step continue-on-error (WF-003): pool-select's own steps already
-      # fall back to hosted on any error, and the output default covers a
-      # selector that never ran.
-      - name: Select pool or hosted
-        id: select
-        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0 # ci.yml#569
-        with:
-          # The variable is the kill switch; a manual `forge_pool` dispatch
-          # proves one real job on the pool before the variable is set.
-          labels: ${{ inputs.pool_route != 'hosted' && (vars.FORGE_POOL_LABELS || (inputs.forge_pool && '["self-hosted","forge-pool"]' || '')) || '' }}
-          fallback: ubuntu-latest
-          source: signal
-          # A PR counts the dispatchers' spare room: the dispatcher starts a
-          # runner for it.
-          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
-
-  reserve-pool:
-    name: Reserve runner
-    needs: [verify]
-    # Local replay selects hosted because it has no GitHub OIDC issuer.
-    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.pool_route != 'hosted') && github.event_name != 'pull_request' && vars.FORGE_POOL_LEASE_CLASS != '' && (vars.FORGE_POOL_LABELS != '' || inputs.forge_pool) }}
-    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 2
-    permissions:
-      id-token: write
-    outputs:
-      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
-    steps:
-      - name: Reserve pool or hosted
-        id: select
-        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0 # ci.yml#569
-        with:
-          labels: ${{ vars.FORGE_POOL_LABELS || '["self-hosted","forge-pool"]' }}
-          fallback: ubuntu-latest
-          source: lease
-          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
-          lease-job: rust
-
   rust:
     name: Rust workspace (locked tests)
-    needs: [verify, pool, reserve-pool]
+    needs: [verify]
     # GATE-019: tests are never attested at ./push, so this always runs on
     # PRs (on the pool for same-repository PRs). Main pushes and the nightly schedule run it too (full tier).
     # Its remote cache save moved to the push-only `cache-writer` job.
@@ -304,7 +258,7 @@ jobs:
     if: ${{ !cancelled() && needs.verify.result == 'success' }}
     # Read the selector only when it ran: act replays expose a skipped job's
     # unevaluated output template.
-    runs-on: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && needs.reserve-pool.result == 'success' && fromJSON(needs.reserve-pool.outputs.runs-on) || needs.pool.result == 'success' && fromJSON(needs.pool.outputs.runs-on) || 'ubuntu-latest' }}
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -389,7 +343,7 @@ jobs:
     name: Lint (rustfmt, Clippy, Python, policy)
     needs: [verify]
     if: needs.verify.outputs.skip_lint != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -438,8 +392,8 @@ jobs:
   linux:
     name: Linux (lint + unit + docker)
     if: ${{ !cancelled() }}
-    needs: [select-tier]
-    runs-on: ubuntu-latest
+    needs: [select-tier, verify]
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     steps:
       # A skipped required check can satisfy branch protection. Fail explicitly
       # if the selector failed or returned an unknown/inconsistent tier.
@@ -514,8 +468,8 @@ jobs:
   native-wheel:
     name: Native wheel (${{ matrix.os }})
     if: ${{ !cancelled() }}
-    needs: [select-tier]
-    runs-on: ${{ matrix.os }}
+    needs: [select-tier, verify]
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -619,8 +573,8 @@ jobs:
   darwin-cross-wheel:
     name: Darwin wheel (${{ matrix.target }}, Linux-hosted Soldr)
     if: ${{ !cancelled() }}
-    needs: [select-tier]
-    runs-on: ubuntu-latest
+    needs: [select-tier, verify]
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -745,8 +699,8 @@ jobs:
   widget:
     name: Desktop widget (Linux, WebKitGTK)
     if: ${{ !cancelled() && (needs.select-tier.outputs.widget == 'true' || contains(github.event.pull_request.labels.*.name, 'ci-widget')) }}
-    needs: [select-tier]
-    runs-on: ubuntu-latest
+    needs: [select-tier, verify]
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -789,8 +743,8 @@ jobs:
   full-coverage:
     name: Full CI coverage (exact candidate SHA)
     if: ${{ !cancelled() && needs.select-tier.outputs.full == 'true' }}
-    needs: [select-tier, lint, rust, linux, native-wheel, darwin-cross-wheel, widget]
-    runs-on: ubuntu-latest
+    needs: [select-tier, lint, rust, linux, native-wheel, darwin-cross-wheel, widget, verify]
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     permissions:
       actions: read
       contents: read
@@ -819,8 +773,8 @@ jobs:
   ci-queue-timing:
     name: CI queue timing
     if: ${{ !cancelled() }}
-    needs: [select-tier, lint, rust, linux, native-wheel, darwin-cross-wheel, widget, full-coverage]
-    runs-on: ubuntu-latest
+    needs: [select-tier, lint, rust, linux, native-wheel, darwin-cross-wheel, widget, full-coverage, verify]
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     permissions:
       actions: read
       contents: read
@@ -847,8 +801,8 @@ jobs:
   ci-summary:
     name: CI summary
     if: ${{ always() }}
-    needs: [cancel-superseded, verify, ci-pre, select-tier, cache-writer, cache-writer-linux, lint, pool, reserve-pool, rust, linux, native-wheel, darwin-cross-wheel, widget, full-coverage, ci-queue-timing]
-    runs-on: ubuntu-latest
+    needs: [cancel-superseded, verify, ci-pre, select-tier, cache-writer, cache-writer-linux, lint, rust, linux, native-wheel, darwin-cross-wheel, widget, full-coverage, ci-queue-timing]
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -875,9 +829,9 @@ jobs:
   # non-cancelling `cache-janitor` group, so one sweep runs at a time.
   queue-cache-janitor:
     name: End-of-queue cache janitor
-    needs: [cancel-superseded, verify, ci-pre, select-tier, cache-writer, cache-writer-linux, lint, pool, reserve-pool, rust, linux, native-wheel, darwin-cross-wheel, widget, full-coverage, ci-queue-timing, ci-summary]
+    needs: [cancel-superseded, verify, ci-pre, select-tier, cache-writer, cache-writer-linux, lint, rust, linux, native-wheel, darwin-cross-wheel, widget, full-coverage, ci-queue-timing, ci-summary]
     if: always() && github.event_name == 'merge_group'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     concurrency:
       group: cache-janitor
