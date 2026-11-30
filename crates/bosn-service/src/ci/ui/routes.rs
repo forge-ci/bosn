@@ -10,6 +10,7 @@ use crate::ci::{CiRequest, RunnerAction, widget::WidgetCommand, wire::RunState};
 #[derive(Debug, PartialEq)]
 pub enum Route {
     Console(super::consoles::ConsoleRoute),
+    Local(super::local::LocalRoute),
     /// The dashboard page (`GET /`, and deep links under `/ci/`).
     Page,
     /// Redeem a single-use grant for a session cookie (`GET /auth?token=`).
@@ -86,14 +87,24 @@ impl Route {
         let get = method == "GET";
         let post = method == "POST";
         let route = match (segments.as_slice(), get, post) {
+            (["api", "run-views", rest @ ..], true, _) => {
+                Route::Local(super::local::LocalRoute::parse(rest, query)?)
+            }
+            (
+                ["v2", ..]
+                | [
+                    "local-ui",
+                    "explorer.js" | "explorer.css" | "console-panel.js" | "system-panel.js",
+                ],
+                true,
+                _,
+            ) => Route::Page,
             (
                 [""]
-                | ["app.js"]
-                | ["app.css" | "theme.css"]
+                | ["theme.css"]
                 | ["favicon.svg"]
                 | ["shared.js"]
                 | ["system"]
-                | ["system.js"]
                 | ["system.css"],
                 true,
                 _,
@@ -187,10 +198,9 @@ impl Route {
             }),
             (
                 [""]
-                | ["app.js"]
-                | ["app.css" | "theme.css"]
+                | ["theme.css"]
                 | ["shared.js"]
-                | ["system" | "system.js" | "system.css"]
+                | ["system" | "system.css"]
                 | ["v1", "system"]
                 | ["ci", ..]
                 | ["widget", ..]
@@ -243,7 +253,9 @@ fn run_id(value: &str) -> Result<String, RouteError> {
 }
 
 /// Parse query pairs eagerly into a typed struct (unknown keys refused).
-fn typed_query<T: DeserializeOwned>(pairs: &[(String, String)]) -> Result<T, RouteError> {
+pub(super) fn typed_query<T: DeserializeOwned>(
+    pairs: &[(String, String)],
+) -> Result<T, RouteError> {
     let mut map = Map::new();
     for (key, value) in pairs {
         let typed = match value.as_str() {

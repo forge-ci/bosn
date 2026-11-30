@@ -148,7 +148,7 @@ mount, host port, privileged mode or persistent console volume is used.
   0, and Docker inspection proved it was removed.
 - Review found stale reconnect-event handling and an absent idle refresh timer.
   Both regressions reproduce on commit `9756e64f` and pass with current source
-  in `ci/test_console_controls.js`. The pytest wrapper includes them in CI.
+  in `ci/test_console_controls.js` (against the generated console panel). The pytest wrapper includes them in CI.
 - The first full local gate found a console-asset include base that violates
   the publishing guard. Console assets now use the existing page asset loader,
   and the same include-base guard passes.

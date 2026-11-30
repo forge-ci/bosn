@@ -42,6 +42,7 @@ prost = "=0.14.4"
 strum = { version = "=0.27.2", features = ["derive"] }
 thiserror = "=2.0.20"
 schemars = "=1.2.2"
+forge-events = { path = "../forge-events" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.149", features = ["float_roundtrip"] }
 base64 = "=0.22.1"

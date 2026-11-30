@@ -7,7 +7,7 @@ use kernal_api::{async_engine, http_server};
 
 use crate::ci::{
     CiRuntime,
-    cursor::{self, Event},
+    cursor::{self, Event, Payload},
     store::Store,
     wire::RunState,
 };
@@ -20,9 +20,20 @@ struct Tail {
     pending: VecDeque<Event>,
     done: bool,
     terminal_checked: bool,
+    forge: Option<super::forge_feed::Projection>,
+    projected: VecDeque<http_server::SseEvent>,
 }
 
 pub(super) fn response(ci: &CiRuntime, run: &str, from_seq: u64) -> http_server::Response {
+    response_with(ci, run, from_seq, None)
+}
+
+pub(super) fn response_with(
+    ci: &CiRuntime,
+    run: &str,
+    from_seq: u64,
+    forge: Option<super::forge_feed::Projection>,
+) -> http_server::Response {
     if ci.record(run).is_err() {
         return super::text(404, "run not found");
     }
@@ -34,24 +45,44 @@ pub(super) fn response(ci: &CiRuntime, run: &str, from_seq: u64) -> http_server:
         pending: VecDeque::new(),
         done: false,
         terminal_checked: false,
+        forge,
+        projected: VecDeque::new(),
     };
     let runtime = ci.clone();
     let events = stream::unfold(state, move |mut tail| {
         let runtime = runtime.clone();
         async move {
             loop {
+                if let Some(event) = tail.projected.pop_front() {
+                    return Some((Ok(event), tail));
+                }
                 if tail.done {
                     return None;
                 }
                 if let Some(snapshot) = tail.pending.pop_front() {
                     tail.cursor = snapshot.seq;
-                    tail.done = snapshot.terminal;
-                    let event = http_server::SseEvent {
-                        id: Some(snapshot.seq.to_string()),
-                        event: Some(snapshot.kind),
-                        data: snapshot.data,
+                    if let Some(projection) = &mut tail.forge {
+                        tail.projected = projection.apply(snapshot);
+                        continue;
+                    }
+                    let (kind, data) = match snapshot.payload {
+                        Payload::Status(status) => {
+                            tail.done = status.state == RunState::Done;
+                            ("status".to_owned(), serde_json::to_string(&status))
+                        }
+                        Payload::Log(mut log) => {
+                            log.seq = snapshot.seq;
+                            (log.stream.clone(), serde_json::to_string(&log))
+                        }
                     };
-                    return Some((Ok(event), tail));
+                    let event = data
+                        .map(|data| http_server::SseEvent {
+                            id: Some(snapshot.seq.to_string()),
+                            event: Some(kind),
+                            data,
+                        })
+                        .map_err(io::Error::other);
+                    return Some((event, tail));
                 }
                 let (store, run, cursor, mut offsets) = (
                     tail.store.clone(),

@@ -6,6 +6,7 @@ export const V = 1;
 
 /** Every kind this version knows. */
 export const KNOWN_KINDS = [
+  "run.status",
   "job.queued",
   "job.assigned",
   "job.started",
@@ -69,6 +70,10 @@ export type JobCompleted = {
  */
 export type JobLog = {
   line: number;
+  /**
+   * Step number when the producer can associate this line with a step.
+   */
+  step?: number | null;
   text: string;
 };
 
@@ -141,6 +146,19 @@ export type Resync = {
 export type RouteDecision = {
   pool: string;
   reason: string;
+};
+
+export type RunPhase = "queued" | "running" | "cancelling" | "completed";
+
+/**
+ * A local or fleet run changed state.
+ */
+export type RunStatus = {
+  conclusion?: (
+    | Conclusion
+    | null
+  );
+  status: RunPhase;
 };
 
 /**
@@ -234,6 +252,10 @@ export type Envelope = {
   v: number;
   vm?: string | null;
 } & (
+  | {
+    data: RunStatus;
+    kind: "run.status";
+  }
   | {
     data: JobQueued;
     kind: "job.queued";

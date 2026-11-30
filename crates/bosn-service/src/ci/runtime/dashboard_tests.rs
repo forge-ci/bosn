@@ -84,3 +84,15 @@ pub(crate) async fn replay(
     checkpoint(ci, &id, &mut expected).await;
     (ci.record(&id).unwrap(), expected)
 }
+
+impl CiRuntime {
+    pub(crate) fn staging_dir(&self, id: &str) -> std::path::PathBuf {
+        self.store.staging(id)
+    }
+    pub(crate) fn save(&self, record: &RunRecord) {
+        self.store.save_run(record);
+    }
+    pub(crate) fn listing(&self) -> ListReply {
+        self.list(None, None, 100)
+    }
+}

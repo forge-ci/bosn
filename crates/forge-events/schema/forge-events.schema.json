@@ -69,6 +69,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "step": {
+          "description": "Step number when the producer can associate this line with a step.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "text": {
           "type": "string"
         }
@@ -237,6 +246,37 @@
       ],
       "type": "object"
     },
+    "RunPhase": {
+      "enum": [
+        "queued",
+        "running",
+        "cancelling",
+        "completed"
+      ],
+      "type": "string"
+    },
+    "RunStatus": {
+      "description": "A local or fleet run changed state.",
+      "properties": {
+        "conclusion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Conclusion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RunPhase"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
     "SeedPromoted": {
       "description": "A seed image was promoted.",
       "properties": {
@@ -360,6 +400,22 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "One event on the fleet feed. Header fields that do not apply to an event\nare absent: a `vm.booted` has no `job_id`, a `toggle.set` no `host`.",
   "oneOf": [
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/RunStatus"
+        },
+        "kind": {
+          "const": "run.status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
     {
       "properties": {
         "data": {

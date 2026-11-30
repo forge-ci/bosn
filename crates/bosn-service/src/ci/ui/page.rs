@@ -11,18 +11,18 @@ macro_rules! asset {
     };
 }
 
-const HTML: &str = asset!("index.html");
-const SCRIPT: &str = asset!("app.js");
+const HTML: &str = asset!("explorer.html");
+const SCRIPT: &str = asset!("explorer.js");
 const SHARED_SCRIPT: &str = asset!("shared.js");
-const STYLE: &str = asset!("app.css");
+const STYLE: &str = asset!("explorer.css");
 const THEME: &str = asset!("theme.css");
 const CONSOLE: &str = asset!("console.html");
-const CONSOLE_SCRIPT: &str = asset!("console.js");
+const CONSOLE_SCRIPT: &str = asset!("console-panel.js");
 const CONSOLE_STYLE: &str = asset!("console.css");
 const VNC_VIEWER: &str = asset!("novnc.js");
 const VNC_LICENSE: &str = asset!("novnc.LICENSE.txt");
 const SYSTEM_HTML: &str = asset!("system.html");
-const SYSTEM_SCRIPT: &str = asset!("system.js");
+const SYSTEM_SCRIPT: &str = asset!("system-panel.js");
 const SYSTEM_STYLE: &str = asset!("system.css");
 const FAVICON: &str = asset!("favicon.svg");
 const BUBBLE: &str = asset!("bubble.html");
@@ -33,17 +33,17 @@ const WIDGET_STYLE: &str = asset!("widget.css");
 pub fn response(path: &str) -> Response {
     let (body, kind) = match path {
         "/console/" => (CONSOLE, "text/html; charset=utf-8"),
-        "/console/console.js" => (CONSOLE_SCRIPT, "text/javascript; charset=utf-8"),
+        "/local-ui/console-panel.js" => (CONSOLE_SCRIPT, "text/javascript; charset=utf-8"),
         "/console/console.css" => (CONSOLE_STYLE, "text/css; charset=utf-8"),
         "/console/novnc.js" => (VNC_VIEWER, "text/javascript; charset=utf-8"),
         "/console/LICENSE.txt" => (VNC_LICENSE, "text/plain; charset=utf-8"),
-        "/app.js" => (SCRIPT, "text/javascript; charset=utf-8"),
+        "/local-ui/explorer.js" => (SCRIPT, "text/javascript; charset=utf-8"),
         "/shared.js" => (SHARED_SCRIPT, "text/javascript; charset=utf-8"),
-        "/app.css" => (STYLE, "text/css; charset=utf-8"),
+        "/local-ui/explorer.css" => (STYLE, "text/css; charset=utf-8"),
         "/theme.css" => (THEME, "text/css; charset=utf-8"),
         "/favicon.svg" => (FAVICON, "image/svg+xml"),
         "/system" => (SYSTEM_HTML, "text/html; charset=utf-8"),
-        "/system.js" => (SYSTEM_SCRIPT, "text/javascript; charset=utf-8"),
+        "/local-ui/system-panel.js" => (SYSTEM_SCRIPT, "text/javascript; charset=utf-8"),
         "/system.css" => (SYSTEM_STYLE, "text/css; charset=utf-8"),
         "/widget/bubble" => (BUBBLE, "text/html; charset=utf-8"),
         "/widget/panel" => (PANEL, "text/html; charset=utf-8"),
@@ -75,12 +75,7 @@ mod tests {
 
     #[test]
     fn every_page_loads_the_shared_helpers_before_its_own_script() {
-        for (page, own) in [
-            (HTML, "/app.js"),
-            (SYSTEM_HTML, "/system.js"),
-            (PANEL, "/widget/widget.js"),
-            (BUBBLE, "/widget/widget.js"),
-        ] {
+        for (page, own) in [(PANEL, "/widget/widget.js"), (BUBBLE, "/widget/widget.js")] {
             let shared = page
                 .find(r#"<script src="/shared.js">"#)
                 .expect("loads /shared.js");

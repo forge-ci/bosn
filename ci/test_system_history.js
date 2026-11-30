@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const source = fs.readFileSync("crates/bosn-service/src/ci/ui/assets/system.js", "utf8");
+const source = fs.readFileSync("crates/bosn-service/src/ci/ui/assets/system-panel.js", "utf8");
 class Node {
   constructor(tag, attrs = {}) { this.tag = tag; this.attrs = attrs; this.nodes = []; this.clientWidth = 640; }
   append(...nodes) { this.nodes.push(...nodes); }
@@ -27,7 +27,7 @@ const context = vm.createContext({
     ? new Promise(resolve => pending.push({ path, resolve }))
     : Promise.resolve({ runs: [], runners: [] }),
 });
-vm.runInContext(source.slice(0, source.lastIndexOf("controls();\nrefresh();")), context);
+vm.runInContext(source.slice(source.indexOf("const RANGES"), source.lastIndexOf("controls();\nrefresh();")), context);
 assert.equal(vm.runInContext("range", context), "day");
 assert.equal(vm.runInContext("mode", context), "max");
 vm.runInContext(`

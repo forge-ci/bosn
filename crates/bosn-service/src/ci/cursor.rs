@@ -1,6 +1,5 @@
 //! One HTTP event order, stored additively alongside the existing journal counters.
 use super::{
-    RunState,
     model::LogRecord,
     status::{self, StatusSnapshot},
     store::Store,
@@ -65,31 +64,29 @@ pub(super) fn append<T>(
 
 pub(super) struct Event {
     pub seq: u64,
-    pub kind: String,
-    pub data: String,
-    pub terminal: bool,
+    pub payload: Payload,
+}
+
+pub(super) enum Payload {
+    Status(StatusSnapshot),
+    Log(LogRecord),
 }
 
 impl Event {
-    fn status(row: Stored<StatusSnapshot>) -> io::Result<Self> {
+    fn status(row: Stored<StatusSnapshot>) -> Self {
         let mut record = row.record;
         record.seq = row.event_seq.max(record.seq);
-        Ok(Self {
+        Self {
             seq: record.seq,
-            kind: "status".into(),
-            terminal: record.state == RunState::Done,
-            data: serde_json::to_string(&record).map_err(io::Error::other)?,
-        })
+            payload: Payload::Status(record),
+        }
     }
-    fn log(row: Stored<LogRecord>) -> io::Result<Self> {
-        let mut record = row.record;
-        record.seq = row.event_seq;
-        Ok(Self {
-            seq: record.seq,
-            kind: record.stream.clone(),
-            terminal: false,
-            data: serde_json::to_string(&record).map_err(io::Error::other)?,
-        })
+
+    fn log(row: Stored<LogRecord>) -> Self {
+        Self {
+            seq: row.event_seq,
+            payload: Payload::Log(row.record),
+        }
     }
 }
 
@@ -97,7 +94,7 @@ fn page<T: DeserializeOwned>(
     path: &Path,
     offset: &mut u64,
     accepts: impl Fn(&Stored<T>) -> bool,
-    event: impl Fn(Stored<T>) -> io::Result<Event>,
+    event: impl Fn(Stored<T>) -> Event,
 ) -> io::Result<Vec<(u64, Event)>> {
     let file = match File::open(path) {
         Ok(file) => file,
@@ -116,7 +113,7 @@ fn page<T: DeserializeOwned>(
         at += line.len() as u64;
         let row: Stored<T> = serde_json::from_slice(&line).map_err(io::Error::other)?;
         if accepts(&row) {
-            records.push((at, event(row)?));
+            records.push((at, event(row)));
             if records.len() == 64 {
                 break;
             }

@@ -1,12 +1,26 @@
-import RFB from "/console/novnc.js";
+// noVNC is an independently embedded upstream bundle.
+import Rfb from "/console/novnc.js";
 
-const $ = (id) => document.getElementById(id);
-const id = location.pathname.split("/").pop();
-let rfb = null;
-let channel = null;
+interface Viewer extends EventTarget {
+  scaleViewport: boolean;
+  resizeSession: boolean;
+  disconnect(): void;
+  sendCtrlAltDel(): void;
+  sendCredentials(credentials: { password: string }): void;
+}
+const RFB = Rfb as new (screen: HTMLElement, channel: WebSocket, options: { shared: boolean }) => Viewer;
+
+function $<T extends HTMLElement = HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Missing console element: ${id}`);
+  return node as T;
+}
+const id = location.pathname.split("/").pop() ?? "";
+let rfb: Viewer | null = null;
+let channel: WebSocket | null = null;
 let transportError = false;
 let generation = 0;
-const errors = {
+const errors: Record<string, string> = {
   certificate_changed: "The iDRAC certificate changed. Verify the server identity and update its trusted fingerprint before reconnecting.",
   console_unreachable: "Cannot reach the encrypted iDRAC VNC service. Check the server connection, VNC setting and console license.",
   console_closed: "The console connection ended. Check the VNC password and server availability, then reconnect.",
@@ -15,16 +29,16 @@ const errors = {
   console_start_failed: "Docker could not prepare the console runtime. Check the engine and image download, then reconnect.",
 };
 
-function notice(message) {
+function notice(message: string) {
   $("notice").textContent = message;
   $("notice").hidden = !message;
 }
 
-function state(message, connected = false, pending = false) {
+function state(message: string, connected = false, pending = false) {
   $("status").textContent = message;
-  $("connect").disabled = connected || pending;
-  $("disconnect").disabled = !connected && !pending;
-  $("keys").disabled = !connected;
+  $<HTMLButtonElement>("connect").disabled = connected || pending;
+  $<HTMLButtonElement>("disconnect").disabled = !connected && !pending;
+  $<HTMLButtonElement>("keys").disabled = !connected;
 }
 
 function disconnect() {
@@ -33,7 +47,7 @@ function disconnect() {
   if (channel) channel.close();
   rfb = channel = null;
   $("credentials").hidden = true;
-  $("password").value = "";
+  $<HTMLInputElement>("password").value = "";
   state("Disconnected");
 }
 
@@ -54,7 +68,7 @@ function connect() {
     if (typeof event.data !== "string") return;
     event.stopImmediatePropagation();
     try {
-      const message = JSON.parse(event.data);
+      const message = JSON.parse(event.data) as { console_error?: unknown };
       if (typeof message.console_error === "string") {
         transportError = true;
         notice(errors[message.console_error] || "The console connection failed.");
@@ -70,7 +84,7 @@ function connect() {
   rfb.addEventListener("credentialsrequired", () => {
     if (!active()) return;
     $("credentials").hidden = false;
-    $("password").focus();
+    $<HTMLInputElement>("password").focus();
     state("VNC password required", false, true);
   });
   rfb.addEventListener("securityfailure", () => {
@@ -81,9 +95,9 @@ function connect() {
   rfb.addEventListener("disconnect", (event) => {
     if (!active()) return;
     $("credentials").hidden = true;
-    $("password").value = "";
+    $<HTMLInputElement>("password").value = "";
     state("Disconnected");
-    if (!event.detail.clean && !transportError) notice("Could not connect. Check your Bosn session, server configuration and Docker engine.");
+    if (!(event as CustomEvent<{ clean: boolean }>).detail.clean && !transportError) notice("Could not connect. Check your Bosn session, server configuration and Docker engine.");
   });
 }
 
@@ -92,8 +106,8 @@ $("disconnect").addEventListener("click", disconnect);
 $("keys").addEventListener("click", () => rfb?.sendCtrlAltDel());
 $("credentials").addEventListener("submit", (event) => {
   event.preventDefault();
-  rfb?.sendCredentials({ password: $("password").value });
-  $("password").value = "";
+  rfb?.sendCredentials({ password: $<HTMLInputElement>("password").value });
+  $<HTMLInputElement>("password").value = "";
   $("credentials").hidden = true;
   state("Authenticating…", false, true);
 });
@@ -102,13 +116,13 @@ window.addEventListener("pagehide", disconnect);
 try {
   const response = await fetch("/v1/consoles");
   if (!response.ok) throw new Error("Server configuration unavailable");
-  const servers = await response.json();
+  const servers = await response.json() as { id: string; name: string }[];
   const server = servers.find((item) => item.id === id);
   if (!server) throw new Error("This server is no longer configured");
   $("name").textContent = server.name;
   document.title = `Bosn · ${server.name}`;
   connect();
 } catch (error) {
-  notice(error.message);
-  $("connect").disabled = true;
+  notice(error instanceof Error ? error.message : String(error));
+  $<HTMLButtonElement>("connect").disabled = true;
 }

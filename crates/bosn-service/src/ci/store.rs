@@ -271,7 +271,7 @@ impl Store {
         ring.into()
     }
 
-    fn scan(&self, run: &str, offset: u64) -> impl Iterator<Item = (LogRecord, usize)> {
+    pub(super) fn scan(&self, run: &str, offset: u64) -> impl Iterator<Item = (LogRecord, usize)> {
         let reader = std::fs::File::open(self.log_path(run)).ok().map(|file| {
             let mut reader = io::BufReader::new(file);
             let _ = reader.seek(io::SeekFrom::Start(offset));

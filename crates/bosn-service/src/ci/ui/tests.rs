@@ -333,7 +333,7 @@ fn the_system_page_and_metrics_require_a_session() {
             assert_eq!(raw(port, get(port, path, &host, None)).await.status, 401);
         }
         let page = raw(port, get(port, "/system", &host, Some(&cookie))).await;
-        assert!(page.body.contains("/system.js"));
+        assert!(page.body.contains("/local-ui/system-panel.js"));
         let metrics = raw(port, get(port, "/v1/system", &host, Some(&cookie))).await;
         assert_eq!(metrics.status, 200);
         assert!(metrics.body.contains(r#""interval_secs":10"#));
