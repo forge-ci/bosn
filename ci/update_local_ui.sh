@@ -34,6 +34,12 @@ VITE
 )
 assets="$root/crates/bosn-service/src/ci/ui/assets"
 cp "$scratch/frontend/dist/v2.html" "$assets/explorer.html"
-cp "$scratch/frontend/dist/local-ui/"explorer.{js,css} "$assets/"
+cp "$scratch/frontend/dist/local-ui/explorer.css" "$assets/"
+{
+  printf '/*! uPlot\n'
+  cat "$scratch/frontend/node_modules/uplot/LICENSE"
+  printf '\n*/\n'
+  cat "$scratch/frontend/dist/local-ui/explorer.js"
+} > "$assets/explorer.js"
 cp "$scratch/frontend/dist/local-ui/"{console,system}-panel.js "$assets/"
 cp "$scratch/frontend/node_modules/uplot/LICENSE" "$assets/explorer.LICENSE.txt"
