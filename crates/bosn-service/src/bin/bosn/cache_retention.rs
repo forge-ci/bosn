@@ -6,7 +6,7 @@ use bosn_core::cache_retention::CacheRetentionRequest;
 pub const USAGE: &str = "bosn cache-retention plan (JSON inventory and policy on stdin)";
 
 pub fn run(mut args: impl Iterator<Item = OsString>) {
-    if !args.next().is_some_and(|verb| verb == "plan") || args.next().is_some() {
+    if args.next().is_none_or(|verb| verb != "plan") || args.next().is_some() {
         eprintln!("usage: {USAGE}");
         std::process::exit(2);
     }
