@@ -11,3 +11,5 @@ pub use bosn_generation as generation;
 pub use bosn_registry as registry;
 pub use bosn_service as service;
 pub use bosn_setup as setup;
+
+pub use forge_events as events;

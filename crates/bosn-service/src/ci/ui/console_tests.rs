@@ -51,6 +51,6 @@ fn consoles_require_a_session_and_websocket_gets_require_the_same_origin() {
         );
         let page = raw(port, get(port, "/console/rack", &host, Some(&cookie))).await;
         assert_eq!(page.status, 200);
-        assert!(page.body.contains("/console/console.js"));
+        assert!(page.body.contains("/local-ui/console-panel.js"));
     });
 }

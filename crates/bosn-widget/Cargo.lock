@@ -269,6 +269,7 @@ dependencies = [
  "bosn-generation",
  "bosn-registry",
  "bosn-setup",
+ "forge-events",
  "futures-util",
  "kernal-api",
  "openssl",
@@ -277,6 +278,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha2 0.10.9",
  "thiserror 2.0.20",
  "time",
  "toml 0.8.23",
@@ -1287,6 +1289,15 @@ name = "foreign-types-shared"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
+
+[[package]]
+name = "forge-events"
+version = "0.1.0"
+dependencies = [
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "form_urlencoded"

@@ -35,10 +35,10 @@ async function reconnect() {
     constructor() { super(); channels.push(this); }
     close() {}
   }
-  const source = fs.readFileSync(path.join(assets, "console.js"), "utf8")
-    .replace(/^import RFB[^\n]*\n/m, "");
+  const source = fs.readFileSync(path.join(assets, "console-panel.js"), "utf8")
+    .replace(/^import Rfb[^\n]*\n/m, "");
   await vm.runInNewContext(`(async () => {${source}\n})()`, {
-    RFB, WebSocket, document: { getElementById: (id) => nodes[id] },
+    Rfb: RFB, WebSocket, document: { getElementById: (id) => nodes[id] },
     location: { pathname: "/console/rack", protocol: "http:", host: "127.0.0.1:7428" },
     window: new Events(), fetch: async () => ({ ok: true,
       json: async () => [{ id: "rack", name: "Dell rack" }] }),

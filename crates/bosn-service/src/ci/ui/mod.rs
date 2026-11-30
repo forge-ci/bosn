@@ -5,6 +5,8 @@
 
 pub mod auth;
 pub(crate) mod consoles;
+mod forge_feed;
+mod local;
 mod page;
 pub mod routes;
 mod status_sse;
@@ -158,6 +160,20 @@ async fn respond(
     }
     match route {
         Route::Console(route) => consoles::respond(ci, route, request).await,
+        Route::Local(route) => local::respond(ci, route, &request).await,
+        Route::Page if let Some(id) = request.path().strip_prefix("/ci/runs/") => {
+            if ci.record(id).is_err() {
+                return text(404, "run not found");
+            }
+            http_server::Response::new(303, Vec::new())
+                .and_then(|response| {
+                    response.with_header(
+                        "location",
+                        &format!("/v2/local/workspace/{}", local::numeric_id(id)),
+                    )
+                })
+                .unwrap_or_else(|_| text(500, "redirect failed"))
+        }
         Route::Page => page::response(request.path()),
         Route::Redeem { token, next } => match auth.redeem(&token).await {
             None => text(

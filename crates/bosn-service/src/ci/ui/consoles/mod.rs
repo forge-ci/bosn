@@ -33,7 +33,6 @@ impl Drop for SessionLease {
 pub enum ConsoleRoute {
     List,
     Page,
-    Script,
     Style,
     Viewer,
     License,
@@ -48,7 +47,6 @@ pub fn route(method: &str, path: &str) -> Result<Route, RouteError> {
         ["v1", "consoles", id, "socket"] if catalog::valid_id(id) => {
             ConsoleRoute::Socket { id: (*id).into() }
         }
-        ["console", "console.js"] => ConsoleRoute::Script,
         ["console", "console.css"] => ConsoleRoute::Style,
         ["console", "novnc.js"] => ConsoleRoute::Viewer,
         ["console", "LICENSE.txt"] => ConsoleRoute::License,
@@ -68,7 +66,6 @@ pub async fn respond(
 ) -> http_server::Response {
     match route {
         ConsoleRoute::Page => return super::page::response("/console/"),
-        ConsoleRoute::Script => return super::page::response("/console/console.js"),
         ConsoleRoute::Style => return super::page::response("/console/console.css"),
         ConsoleRoute::Viewer => return super::page::response("/console/novnc.js"),
         ConsoleRoute::License => return super::page::response("/console/LICENSE.txt"),

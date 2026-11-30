@@ -44,6 +44,7 @@ INTERNAL_MODULES: tuple[AmalgamatedModule, ...] = (
     AmalgamatedModule("bosn-registry", "registry"),
     AmalgamatedModule("bosn-setup", "setup"),
     AmalgamatedModule("bosn-service", "service"),
+    AmalgamatedModule("forge-events", "events"),
 )
 # The facade keeps these feature names, because the copied sources gate on
 # them, and drops the items that forward to internal crates.

@@ -8,7 +8,7 @@ license = "MIT"
 repository = "https://github.com/forge-ci/bosn"
 # Self-contained: no bosn-internal dependency, and every dependency builds
 # for wasm32-unknown-unknown (tests/test_forge_events_crate.py).
-# Published on its own later; never through ci/publish_amalgamate.py.
+# Published on its own later; the Bosn release only embeds its source.
 publish = false
 autotests = false
 

@@ -395,6 +395,18 @@ impl CiRuntime {
             .map_err(std::io::Error::other)?
     }
 
+    pub(super) fn list_for_ui(&self) -> ListReply {
+        self.list(None, None, 100)
+    }
+
+    pub(super) fn record_for_ui(&self, matches: impl Fn(&str) -> bool) -> Option<RunRecord> {
+        let state = self.lock();
+        state
+            .runs
+            .iter()
+            .find_map(|(id, slot)| matches(id).then(|| slot.live_record()))
+    }
+
     pub(crate) fn record(&self, run: &str) -> Result<RunRecord, CiError> {
         let state = self.lock();
         let mut record = state.slot(run)?.live_record();
@@ -979,20 +991,6 @@ enum Admitted {
     Queued(SubmitReply),
     /// Coalesced into a live run: that run's new version, to write.
     Joined(Option<Save>),
-}
-
-/// The run directory root, for tests.
-#[cfg(test)]
-impl CiRuntime {
-    pub(crate) fn staging_dir(&self, id: &str) -> std::path::PathBuf {
-        self.store.staging(id)
-    }
-    pub(crate) fn save(&self, record: &RunRecord) {
-        self.store.save_run(record);
-    }
-    pub(crate) fn listing(&self) -> ListReply {
-        self.list(None, None, 100)
-    }
 }
 
 #[cfg(test)]

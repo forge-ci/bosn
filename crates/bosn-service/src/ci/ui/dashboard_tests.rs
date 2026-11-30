@@ -200,9 +200,23 @@ fn act_fixture_drives_the_full_dashboard() {
             let host = format!("127.0.0.1:{port}");
             let page = format!("/ci/runs/{}", record.id);
             assert_eq!(raw(port, get(port, &page, &host, None)).await.status, 401);
+            let redirect = raw(port, get(port, &page, &host, Some(&cookie))).await;
+            assert_eq!(redirect.status, 303);
+            let id = super::super::local::numeric_id(&record.id);
+            let page = format!("/v2/local/workspace/{id}");
             let page = raw(port, get(port, &page, &host, Some(&cookie))).await;
             assert_eq!(page.status, 200);
-            assert!(page.body.contains("app.js"));
+            assert!(page.body.contains("/local-ui/explorer.js"));
+            for (path, content_type) in [
+                ("/local-ui/explorer.js", "text/javascript"),
+                ("/local-ui/explorer.css", "text/css"),
+            ] {
+                let asset = raw(port, get(port, path, &host, Some(&cookie))).await;
+                assert_eq!(asset.status, 200);
+                assert!(asset.headers.contains(content_type));
+                assert!(!asset.body.is_empty());
+            }
+            assert_forge_feed(port, &host, &cookie, id).await;
             let api = format!("/v1/runs/{}", record.id);
             assert_eq!(raw(port, get(port, &api, &host, None)).await.status, 401);
             let reply = raw(port, get(port, &api, &host, Some(&cookie))).await;
@@ -223,4 +237,103 @@ fn act_fixture_drives_the_full_dashboard() {
             assert_replay(port, &host, &cookie, &record.id, expected).await;
         });
     }
+}
+
+async fn assert_forge_feed(port: u16, host: &str, cookie: &str, run: u64) {
+    use forge_events::{Envelope, Event};
+    let base = "/api/run-views/local";
+    let snapshot = format!("{base}/runs/{run}");
+    assert_eq!(
+        raw(port, get(port, &snapshot, host, None)).await.status,
+        401
+    );
+    let reply = raw(port, get(port, &snapshot, host, Some(cookie))).await;
+    assert_eq!(reply.status, 200);
+    #[derive(serde::Deserialize)]
+    struct Identity {
+        id: u64,
+    }
+    #[derive(serde::Deserialize)]
+    struct Snapshot {
+        run: Identity,
+        jobs: Vec<Identity>,
+    }
+    let snapshot: Snapshot = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(snapshot.run.id, run);
+
+    let path = format!("{base}/events?run={run}");
+    let reply = raw(port, get(port, &path, host, Some(cookie))).await;
+    assert_eq!(reply.status, 200);
+    let parse = |body: &str| -> Vec<Envelope> {
+        body.lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|line| {
+                let event: Envelope = serde_json::from_str(line).expect("forge-events v1 envelope");
+                assert_eq!(event.run_id, Some(run));
+                assert_eq!(event.v, forge_events::V);
+                assert_eq!(event.id.len(), 26);
+                assert!(
+                    event
+                        .id
+                        .bytes()
+                        .all(|byte| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&byte))
+                );
+                time::OffsetDateTime::parse(
+                    &event.ts,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .unwrap();
+                event
+            })
+            .collect()
+    };
+    let events = parse(&reply.body);
+    for kind in [
+        "run.status",
+        "job.queued",
+        "job.started",
+        "job.step",
+        "job.log",
+        "job.completed",
+    ] {
+        assert!(
+            events.iter().any(|event| event.kind() == kind),
+            "missing {kind}"
+        );
+    }
+    assert!(events.windows(2).all(|pair| pair[0].id < pair[1].id));
+    let job = events
+        .iter()
+        .find_map(|event| match event.known() {
+            Some(Event::JobLog(log)) if !log.text.is_empty() => event.job_id,
+            _ => None,
+        })
+        .expect("job output");
+    assert!(snapshot.jobs.iter().any(|item| item.id == job));
+    for endpoint in [
+        format!("/jobs/{job}?run={run}"),
+        format!("/jobs/{job}/log?from=0&run={run}"),
+    ] {
+        let reply = raw(
+            port,
+            get(port, &format!("{base}{endpoint}"), host, Some(cookie)),
+        )
+        .await;
+        assert_eq!(reply.status, 200);
+    }
+
+    let middle = events.len() / 2;
+    let resume = |id: &str| {
+        format!(
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\nLast-Event-ID: {id}\r\nConnection: close\r\n\r\n"
+        )
+    };
+    let resumed = raw(port, resume(&events[middle].id)).await;
+    assert_eq!(resumed.status, 200);
+    assert_eq!(parse(&resumed.body), events[middle + 1..]);
+    let missing = format!("{}0", &events[0].id[..25]);
+    let resync = parse(&raw(port, resume(&missing)).await.body);
+    assert_eq!(resync[0].kind(), "resync");
+    assert_eq!(resync[1..], events);
+    assert_eq!(raw(port, resume("invalid")).await.status, 400);
 }

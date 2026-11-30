@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "id": "01JF3Q8Z9X0000000000000006",
+  "ts": "2026-11-28T12:00:00.000Z",
+  "source": "bosn",
+  "org": "local",
+  "repo": "workspace",
+  "run_id": 123,
+  "run_attempt": 1,
+  "scope": "run",
+  "kind": "run.status",
+  "data": {
+    "status": "completed",
+    "conclusion": "success"
+  }
+}

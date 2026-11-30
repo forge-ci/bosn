@@ -34,6 +34,23 @@ pub enum HealthStatus {
     Down,
 }
 
+/// A local or fleet run changed state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RunStatus {
+    pub status: RunPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conclusion: Option<Conclusion>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunPhase {
+    Queued,
+    Running,
+    Cancelling,
+    Completed,
+}
+
 /// A job entered the queue.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct JobQueued {
@@ -63,6 +80,9 @@ pub struct JobStep {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct JobLog {
     pub line: u64,
+    /// Step number when the producer can associate this line with a step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
     pub text: String,
 }
 
@@ -193,6 +213,7 @@ macro_rules! kinds {
 }
 
 kinds! {
+    RunStatus = "run.status" (RunStatus),
     JobQueued = "job.queued" (JobQueued),
     JobAssigned = "job.assigned" (JobRunner),
     JobStarted = "job.started" (JobRunner),

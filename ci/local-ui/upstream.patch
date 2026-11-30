@@ -1,0 +1,142 @@
+--- a/v2.html
++++ b/v2.html
+@@ -4,0 +5 @@
++    <link rel="icon" href="/favicon.svg">
+@@ -6 +7 @@
+-    <title>Run explorer · Forge CI</title>
++    <title>Local CI · Bosn</title>
+@@ -10,2 +11 @@
+-      <a href="/v2">Forge CI</a>
+-      <button id="viewer-logout" type="button">Sign out</button>
++      <a href="/v2/local/workspace">Bosn CI</a> <a href="/system">System</a> <span id="local-consoles"></span>
+--- a/src/run-views/main.ts
++++ b/src/run-views/main.ts
+@@ -1,0 +2 @@
++import { addConsoles, addControls } from "./controls";
+@@ -10,5 +11,2 @@
+-document.querySelector("#viewer-logout")?.addEventListener("click", () => {
+-  void fetch("/viewer/logout", { method: "POST" }).then((response) => {
+-    if (response.ok) location.assign("/");
+-  });
+-});
++void addConsoles();
++
+@@ -19,2 +17 @@
+-    location.assign("/viewer/login");
+-    return;
++    throw new Error("Open the UI with bosn ui.");
+@@ -60 +57,3 @@
+-  const path = location.pathname.split("/").slice(2).filter(Boolean).map(decodeURIComponent);
++  const path = location.pathname === "/" || location.pathname === "/ci"
++    ? ["local", "workspace"]
++    : location.pathname.split("/").slice(2).filter(Boolean).map(decodeURIComponent);
+@@ -62 +61,2 @@
+-  const [org] = path;
++  const [org, , run] = path;
++  const runQuery = run === undefined ? "" : `run=${encodeURIComponent(run)}`;
+@@ -74,2 +74,6 @@
+-  const load = (resource: string): Promise<Response> =>
+-    fetch(`/api/run-views/${encodeURIComponent(org)}${resource}`, { signal: abort.signal });
++  const load = (resource: string): Promise<Response> => {
++    const suffix = runQuery ? (resource.includes("?") ? "&" : "?") + runQuery : "";
++    return fetch(`/api/run-views/${encodeURIComponent(org)}${resource}${suffix}`, {
++      signal: abort.signal,
++    });
++  };
+@@ -78 +82 @@
+-    if (response.status === 401) location.assign("/viewer/login");
++    if (response.status === 401) throw new Error("Open the UI with bosn ui.");
+@@ -81 +85 @@
+-  main.replaceChildren(element("p", "Loading Signal snapshot…"));
++  main.replaceChildren(element("p", "Loading Bosn snapshot…"));
+@@ -84 +88,7 @@
+-  renderView(main, view);
++  const render = (current: typeof view): void => {
++    renderView(main, current);
++    if (current.kind === "run" || current.kind === "job")
++      addControls(main, current.run, current.kind === "job" ? current.job.local_key : undefined);
++  };
++  render(view);
++  let shown = JSON.stringify(view);
+@@ -87 +97 @@
+-    main.replaceChildren(element("p", "Loading retained Signal memory samples…"));
++    main.replaceChildren(element("p", "Loading retained Bosn memory samples…"));
+@@ -93 +103,13 @@
+-  if (view.kind !== "job") return;
++  if (view.kind !== "job") {
++    const timer = window.setInterval(() => {
++      void refresh().then((fresh) => {
++        const next = JSON.stringify(fresh);
++        if (!abort.signal.aborted && next !== shown) {
++          render(fresh);
++          shown = next;
++        }
++      }).catch(() => {});
++    }, 4000);
++    abort.signal.addEventListener("abort", () => window.clearInterval(timer), { once: true });
++    return;
++  }
+@@ -96 +118 @@
+-  const connection = element("p", "Connecting to Signal…");
++  const connection = element("p", "Connecting to Bosn…");
+@@ -115 +137 @@
+-  const stored = logPanel(main, "Stored job logs", "No stored output yet.");
++  const stored = logPanel(main, view.step === undefined ? "Stored job logs" : "Stored step logs", "No stored output yet.");
+@@ -125 +147,4 @@
+-        const page = await readLogs(loadWithSignIn, view.job.id, offset, stored);
++        const page = await readLogs(
++          (resource) => loadWithSignIn(view.step === undefined ? resource : `${resource}&step=${view.step}`),
++          view.job.id, offset, stored,
++        );
+@@ -138 +163,7 @@
+-  const poll = window.setInterval(() => void pull(), 4000);
++  const poll = window.setInterval(() => {
++    void pull();
++    if (view.step === undefined) void refresh().then((fresh) => {
++      if (fresh.kind === "job" && viewTitle)
++        viewTitle.textContent = `${fresh.job.name ?? "Job"} · ${fresh.job.conclusion ?? fresh.job.status}`;
++    }).catch(() => {});
++  }, 4000);
+@@ -151 +182 @@
+-    watchJob(`/api/run-views/${encodeURIComponent(org)}/events`, view.job.id, {
++    watchJob(`/api/run-views/${encodeURIComponent(org)}/events?${runQuery}`, view.job.id, {
+@@ -154 +185 @@
+-        connection.textContent = "Connected to Signal";
++        connection.textContent = "Connected to Bosn";
+@@ -157 +188 @@
+-        connection.textContent = "Signal connection interrupted. Reconnecting…";
++        connection.textContent = "Bosn connection interrupted. Reconnecting…";
+@@ -161 +192 @@
+-          "Signal could not replay part of the feed. Step logs and memory samples may have gaps.";
++          "Bosn could not replay part of the feed. Step logs and memory samples may have gaps.";
+--- a/src/run-views/views.ts
++++ b/src/run-views/views.ts
+@@ -4,0 +5,5 @@
++  local_id: string;
++  workspace: string;
++  actor: string;
++  reason?: string | null;
++  stages: { kind: string; state: string; reason?: string }[];
+@@ -13,0 +19 @@
++  local_key: string;
+--- a/src/run-views/feed.ts
++++ b/src/run-views/feed.ts
+@@ -16,0 +17 @@
++  let completed = false;
+@@ -19,0 +21 @@
++    stopOnEof: () => completed,
+@@ -41,0 +44 @@
++      if (event.kind === "run.status" && event.data.status === "completed") completed = true;
+@@ -53 +56 @@
+-        options.onLine(step, event.data.text);
++        options.onLine(event.data.step ?? step, event.data.text);
+--- a/src/vendor/forge-events/client.ts
++++ b/src/vendor/forge-events/client.ts
+@@ -33,0 +34 @@
++  stopOnEof?: () => boolean;
+@@ -116 +117,4 @@
+-        if (done) break;
++        if (done) {
++          if (options.stopOnEof?.()) return;
++          break;
++        }
