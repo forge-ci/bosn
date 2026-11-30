@@ -102,6 +102,7 @@ pub enum BudgetLimit {
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct BudgetWarning {
+    #[serde(flatten)]
     pub limit: BudgetLimit,
     pub budget_bytes: u64,
     pub retained_bytes: u128,
