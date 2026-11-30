@@ -365,6 +365,45 @@ fn a_command_right_after_daemon_stop_reaches_a_fresh_daemon() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn daemon_drops_inherited_process_ownership_before_serving() {
+    use std::time::{Duration, Instant};
+
+    let state = tempfile::Builder::new()
+        .prefix("b912")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bosn"))
+        .args(["daemon", "serve", "--state-dir"])
+        .arg(state.path())
+        .env(
+            "RUNNING_PROCESS_ORIGINATOR",
+            format!("CLUD:{}", std::process::id()),
+        )
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let socket = state.path().join("bosn-rs.sock");
+    while !socket.exists() && started.elapsed() < Duration::from_secs(15) {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let environment = std::fs::read(format!("/proc/{}/environ", child.id()));
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert!(socket.exists(), "daemon did not start within 15 seconds");
+    assert!(
+        !environment
+            .unwrap()
+            .split(|byte| *byte == 0)
+            .any(|entry| { entry.starts_with(b"RUNNING_PROCESS_ORIGINATOR=") }),
+        "daemon inherited its launcher's process ownership"
+    );
+}
+
 /// A checkout holding a fleet adapter V1 declaration and the workflow it
 /// names, committed clean; returns its HEAD.
 fn adapter_repo(root: &Path) -> String {

@@ -337,6 +337,31 @@ fn assert_isolated(run: &str) {
 }
 
 #[test]
+#[ignore = "needs Docker and two local CI slots"]
+fn cancelling_one_of_two_running_act_scopes_leaves_the_other_running() {
+    let live = Live::new();
+    assert!(
+        live.cli(&["ci", "runners", "set-limit", "2"])
+            .status
+            .success()
+    );
+    live.workflow(
+        "on: [push]\njobs:\n  cancel-me:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo started && sleep 600\n  survivor:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo started && sleep 45 && echo survived\n",
+    );
+    let cancelled = live.submit(&["--job", "cancel-me", "--timeout-secs", "300"]);
+    live.wait_running(&cancelled);
+    let survivor = live.submit(&["--job", "survivor", "--timeout-secs", "240"]);
+    live.wait_running(&survivor);
+    assert!(live.cli(&["ci", "cancel", &cancelled]).status.success());
+    let (code, view) = live.wait(&cancelled);
+    assert_eq!(code, Some(2), "{view}");
+    assert_eq!(view["conclusion"], "cancelled");
+    let (code, view) = live.wait(&survivor);
+    assert_eq!(code, Some(0), "{view}");
+    assert!(live.logs(&survivor).contains("survived"));
+}
+
+#[test]
 #[ignore = "needs Docker; see the module docs"]
 fn the_host_engine_is_unchanged_after_every_way_a_run_can_end() {
     let mut live = Live::new();

@@ -342,7 +342,7 @@ impl SharedEngine {
                 continue;
             };
             if self.backend.close_scope(engine, &scope).await.is_ok()
-                && machine.release_slot(engine, *slot).await.is_ok()
+                && machine.release_slot(engine, *slot, &holder.run).await == Ok(true)
             {
                 daemon_log!(
                     "bosn ci: reclaimed slot {slot} of run {} (its daemon stopped)",

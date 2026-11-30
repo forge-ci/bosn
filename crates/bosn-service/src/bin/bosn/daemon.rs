@@ -106,6 +106,7 @@ pub(crate) fn run_daemon(mut arguments: impl Iterator<Item = std::ffi::OsString>
             return;
         }
         "ensure" => return run_ensure(arguments),
+        "serve" => clear_daemon_originator(),
         _ => {}
     }
     let invocation = match command.to_string_lossy().as_ref() {
@@ -125,14 +126,11 @@ pub(crate) fn run_daemon(mut arguments: impl Iterator<Item = std::ffi::OsString>
         Err(()) => usage(),
     };
 
-    let runtime = match RuntimeBuilder::multi_thread()
+    let runtime = RuntimeBuilder::multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
-    {
-        Ok(runtime) => runtime,
-        Err(_) => daemon_failure(invocation.action(), invocation.json()),
-    };
+        .unwrap_or_else(|_| daemon_failure(invocation.action(), invocation.json()));
     match invocation {
         DaemonInvocation::Serve { state_dir, runners } => {
             if serve_refused_while_disabled(&state_dir) {
@@ -197,6 +195,38 @@ pub(crate) fn run_daemon(mut arguments: impl Iterator<Item = std::ffi::OsString>
             print_run_http_value(&runtime, &state_dir, "token", json);
         }
     }
+}
+
+pub(super) const ORIGINATOR_ENV: &str = "RUNNING_PROCESS_ORIGINATOR";
+
+#[cfg(unix)]
+fn clear_daemon_originator() {
+    use std::os::unix::process::CommandExt;
+
+    if std::env::var_os(ORIGINATOR_ENV).is_none() {
+        return;
+    }
+    // The initial environment remains visible in /proc after unsetenv.
+    // Replace this image before starting workers, preserving the daemon PID.
+    let result = std::env::current_exe().map(|exe| {
+        std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .env_remove(ORIGINATOR_ENV)
+            .exec()
+    });
+    let error = match result {
+        Ok(error) | Err(error) => error,
+    };
+    bosn_service::daemon_log!(
+        "bosn daemon serve: cannot clear inherited process ownership: {error}"
+    );
+    std::process::exit(2);
+}
+
+#[cfg(windows)]
+fn clear_daemon_originator() {
+    // SAFETY: Removing an environment variable is safe on Windows.
+    unsafe { std::env::remove_var(ORIGINATOR_ENV) };
 }
 
 /// A disabled state directory (#670) exits cleanly, so the unit's `Restart=on-failure`

@@ -366,7 +366,12 @@ pub trait MachineEngine: Send + Sync {
         engine: &'a str,
         holder: &'a Holder,
     ) -> BoxFuture<'a, Result<Leased, String>>;
-    fn release_slot<'a>(&'a self, engine: &'a str, slot: u16) -> BoxFuture<'a, Result<(), String>>;
+    fn release_slot<'a>(
+        &'a self,
+        engine: &'a str,
+        slot: u16,
+        run: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>>;
     fn survey<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<Survey, String>>;
     /// Open the engine to runs: its maker prepared it.
     fn mark_ready<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<(), String>>;

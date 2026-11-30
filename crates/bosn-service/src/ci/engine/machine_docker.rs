@@ -310,11 +310,22 @@ impl MachineEngine for DockerActBackend {
         })
     }
 
-    fn release_slot<'a>(&'a self, engine: &'a str, slot: u16) -> BoxFuture<'a, Result<(), String>> {
+    fn release_slot<'a>(
+        &'a self,
+        engine: &'a str,
+        slot: u16,
+        run: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
         Box::pin(async move {
-            self.slots(engine, &["release", &slot.to_string()])
-                .await
-                .map(|_| ())
+            match self
+                .slots(engine, &["release", &slot.to_string(), run])
+                .await?
+                .trim()
+            {
+                "ok" => Ok(true),
+                "stale" => Ok(false),
+                reply => Err(format!("unexpected slot release reply: {reply}")),
+            }
         })
     }
 
