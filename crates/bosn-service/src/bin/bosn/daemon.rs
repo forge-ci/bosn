@@ -125,6 +125,12 @@ pub(crate) fn run_daemon(mut arguments: impl Iterator<Item = std::ffi::OsString>
         Err(()) => usage(),
     };
 
+    if matches!(invocation, DaemonInvocation::Serve { .. }) {
+        // The daemon outlives the session that started it: drop that session's
+        // ownership markers so no orphan sweep kills its children (#912).
+        // SAFETY: no runtime or other thread exists yet.
+        unsafe { bosn_service::session_env::scrub() };
+    }
     let runtime = match RuntimeBuilder::multi_thread()
         .worker_threads(1)
         .enable_all()

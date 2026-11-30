@@ -64,6 +64,7 @@ pub mod act_engine;
 pub mod act_registry;
 pub mod act_runtime;
 pub mod autostart;
+pub mod session_env;
 pub mod capacity;
 pub mod capacity_observation;
 pub mod ci;

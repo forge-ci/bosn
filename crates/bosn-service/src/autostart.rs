@@ -401,8 +401,9 @@ pub fn enable(
     if let Some(reload) = reload_argv(platform) {
         runner.run(&reload)?;
         // Re-enabling an old failed unit must clear its start limit before
-        // `enable --now` asks it to start.
-        runner.run(&reset_failed_argv())?;
+        // `enable --now` asks it to start. A first install has no loaded unit,
+        // and systemctl refuses `reset-failed` for it: nothing to clear (#912).
+        let _ = runner.run(&reset_failed_argv());
     }
     runner.run(&registration_argv(platform, true, &path))?;
     Ok(AutostartStatus {
@@ -526,6 +527,28 @@ mod tests {
         assert_eq!(calls.len(), 3, "reload, reset and enable are required");
         assert_eq!(calls[0], argv(&["systemctl", "--user", "daemon-reload"]));
         assert_eq!(calls[1], reset_failed_argv());
+        assert_eq!(
+            calls[2],
+            argv(&["systemctl", "--user", "enable", "--now", SERVICE_NAME])
+        );
+    }
+
+    #[test]
+    fn linux_enable_survives_a_refused_reset_on_first_install() {
+        let home = home();
+        let runner = FakeRunner {
+            fail_on: Some(1),
+            ..FakeRunner::default()
+        };
+        let status = enable(
+            &runner,
+            Platform::LinuxSystemd,
+            home.path(),
+            Path::new("/state"),
+        )
+        .expect("a never-loaded unit has no failed state to reset");
+        assert!(status.registered);
+        let calls = runner.calls.lock().expect("lock").clone();
         assert_eq!(
             calls[2],
             argv(&["systemctl", "--user", "enable", "--now", SERVICE_NAME])
