@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.metadata
+import json
 from pathlib import Path
 
 import pytest
@@ -317,3 +318,25 @@ def test_native_ci_shares_the_mcp_contract_and_parses_eagerly(tmp_path: Path) ->
     with pytest.raises(RuntimeError, match="daemon"):
         client.ci("status", run="00000000-0000-4000-8000-000000000000")
     assert not (tmp_path / "state").exists()
+
+
+def test_cache_retention_reports_protected_overage() -> None:
+    request = {
+        "now": 10,
+        "objects": [
+            {
+                "id": "seed-1",
+                "kind": "seed",
+                "size_bytes": 20,
+                "created": 0,
+                "last_access": 0,
+                "pinned": True,
+            }
+        ],
+        "policy": {"defaults": {"byte_budget": 5}},
+    }
+    plan = json.loads(bosn.plan_cache_retention(json.dumps(request)))
+    assert plan["verdicts"] == [{"id": "seed-1", "cache_scope": None, "evict": None}]
+    assert plan["warnings"] == [
+        {"limit": "scope", "cache_scope": None, "budget_bytes": 5, "retained_bytes": 20}
+    ]

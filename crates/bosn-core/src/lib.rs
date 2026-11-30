@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 pub mod act;
 pub mod act_coverage;
+pub mod cache_retention;
 pub mod compose;
 pub mod manifest;
 pub mod retention;
