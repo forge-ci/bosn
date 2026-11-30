@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "id": "01JF3Q8Z9X0000000000000010",
+  "ts": "2026-11-28T12:00:00.000Z",
+  "source": "node-agent",
+  "org": "forge-ci",
+  "repo": "bosn",
+  "scope": "host",
+  "host": "dell-01",
+  "vm": "vm-7",
+  "kind": "vm.destroyed",
+  "data": {
+    "reason": "job completed"
+  }
+}

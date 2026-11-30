@@ -1,0 +1,769 @@
+{
+  "$defs": {
+    "Conclusion": {
+      "description": "How a job or step ended.",
+      "enum": [
+        "success",
+        "failure",
+        "cancelled",
+        "skipped",
+        "timed_out"
+      ],
+      "type": "string"
+    },
+    "HealthStatus": {
+      "description": "A node's overall health.",
+      "enum": [
+        "ok",
+        "degraded",
+        "down"
+      ],
+      "type": "string"
+    },
+    "HoldOff": {
+      "description": "The hold on the scope was lifted.",
+      "type": "object"
+    },
+    "HoldOn": {
+      "description": "A hold was placed on the scope.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "until": {
+          "description": "RFC 3339 time the hold lapses, if it does.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "JobCompleted": {
+      "description": "A job finished.",
+      "properties": {
+        "conclusion": {
+          "$ref": "#/$defs/Conclusion"
+        },
+        "duration_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "conclusion",
+        "duration_ms"
+      ],
+      "type": "object"
+    },
+    "JobLog": {
+      "description": "One log line of a job.",
+      "properties": {
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "text"
+      ],
+      "type": "object"
+    },
+    "JobQueued": {
+      "description": "A job entered the queue.",
+      "properties": {
+        "labels": {
+          "description": "The `runs-on` labels the job asked for.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "workflow": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "labels"
+      ],
+      "type": "object"
+    },
+    "JobRunner": {
+      "description": "A job was given to a runner (`job.assigned`) or began on it (`job.started`).",
+      "properties": {
+        "runner": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runner"
+      ],
+      "type": "object"
+    },
+    "JobStep": {
+      "description": "A step started or completed.",
+      "properties": {
+        "conclusion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Conclusion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "number": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/StepStatus"
+        }
+      },
+      "required": [
+        "number",
+        "name",
+        "status"
+      ],
+      "type": "object"
+    },
+    "MemSample": {
+      "description": "A memory sample of a VM or host.",
+      "properties": {
+        "limit_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rss_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "swap_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rss_bytes",
+        "limit_bytes",
+        "swap_bytes"
+      ],
+      "type": "object"
+    },
+    "NodeHealth": {
+      "description": "A node reported its health.",
+      "properties": {
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/HealthStatus"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "PolicyChanged": {
+      "description": "A policy changed revision.",
+      "properties": {
+        "policy": {
+          "type": "string"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "Resync": {
+      "description": "This reader missed `skipped` events: refetch state, then follow the feed.",
+      "properties": {
+        "skipped": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "RouteDecision": {
+      "description": "Where the router sent a job, and why.",
+      "properties": {
+        "pool": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pool",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "SeedPromoted": {
+      "description": "A seed image was promoted.",
+      "properties": {
+        "digest": {
+          "type": "string"
+        },
+        "seed": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seed",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "StepStatus": {
+      "description": "Where a step is.",
+      "enum": [
+        "started",
+        "completed"
+      ],
+      "type": "string"
+    },
+    "ToggleSet": {
+      "description": "A feature toggle was set.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "VmBooted": {
+      "description": "A VM finished booting.",
+      "properties": {
+        "boot_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "image": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "image",
+        "boot_ms"
+      ],
+      "type": "object"
+    },
+    "VmDestroyed": {
+      "description": "A VM was torn down.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "VmOom": {
+      "description": "A VM hit its memory limit.",
+      "properties": {
+        "limit_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rss_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rss_bytes",
+        "limit_bytes"
+      ],
+      "type": "object"
+    },
+    "VmResumed": {
+      "description": "A VM resumed from a snapshot.",
+      "properties": {
+        "resume_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "resume_ms"
+      ],
+      "type": "object"
+    },
+    "VmSuspended": {
+      "description": "A VM was suspended to a snapshot.",
+      "properties": {
+        "snapshot_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/forge-ci/bosn/crates/forge-events/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One event on the fleet feed. Header fields that do not apply to an event\nare absent: a `vm.booted` has no `job_id`, a `toggle.set` no `host`.",
+  "oneOf": [
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/JobQueued"
+        },
+        "kind": {
+          "const": "job.queued",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/JobRunner"
+        },
+        "kind": {
+          "const": "job.assigned",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/JobRunner"
+        },
+        "kind": {
+          "const": "job.started",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/JobStep"
+        },
+        "kind": {
+          "const": "job.step",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/JobLog"
+        },
+        "kind": {
+          "const": "job.log",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/JobCompleted"
+        },
+        "kind": {
+          "const": "job.completed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/VmBooted"
+        },
+        "kind": {
+          "const": "vm.booted",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/VmSuspended"
+        },
+        "kind": {
+          "const": "vm.suspended",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/VmResumed"
+        },
+        "kind": {
+          "const": "vm.resumed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/VmOom"
+        },
+        "kind": {
+          "const": "vm.oom",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/VmDestroyed"
+        },
+        "kind": {
+          "const": "vm.destroyed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/MemSample"
+        },
+        "kind": {
+          "const": "mem.sample",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/RouteDecision"
+        },
+        "kind": {
+          "const": "route.decision",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/HoldOn"
+        },
+        "kind": {
+          "const": "hold.on",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/HoldOff"
+        },
+        "kind": {
+          "const": "hold.off",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/SeedPromoted"
+        },
+        "kind": {
+          "const": "seed.promoted",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/PolicyChanged"
+        },
+        "kind": {
+          "const": "policy.changed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/ToggleSet"
+        },
+        "kind": {
+          "const": "toggle.set",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/NodeHealth"
+        },
+        "kind": {
+          "const": "node.health",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Resync"
+        },
+        "kind": {
+          "const": "resync",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "host": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "description": "ULID: unique, and sorts by creation time. The SSE `id:` of the event.",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+      "type": "string"
+    },
+    "job_id": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "org": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "repo": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "run_attempt": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "run_id": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "scope": {
+      "description": "What the event is about: `job`, `host`, `fleet`, ...",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source": {
+      "description": "The producer, e.g. `node-agent` or `control-plane`.",
+      "type": "string"
+    },
+    "ts": {
+      "description": "RFC 3339 time the event happened.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "v": {
+      "description": "Major envelope version.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "vm": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "v",
+    "id",
+    "ts",
+    "source"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}

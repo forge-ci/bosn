@@ -30,6 +30,12 @@ cmd = "soldr toolchain ensure --json && PYO3_PYTHON=$(command -v python3) soldr 
 stack = "test"
 cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-service --lib ci::ui --locked && uv run --no-project --with pytest pytest -q -p no:cacheprovider tests/test_console_bridge.py"
 
+# The forge-events crate alone (#907): golden round trips and the schema and
+# TypeScript drift check.
+[task.forge-events-test]
+stack = "test"
+cmd = "soldr toolchain ensure --json && soldr cargo test -p forge-events --locked"
+
 # No lint task: lint never runs under bosn. Lint on the host with
 # `python ci/local_gate.py --lane lint` (`soldr lint` plus the Python linters).
 

@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "id": "01JF3Q8Z9X0000000000000002",
+  "ts": "2026-11-28T12:00:00.000Z",
+  "source": "node-agent",
+  "org": "forge-ci",
+  "repo": "bosn",
+  "run_id": 123456789,
+  "run_attempt": 1,
+  "job_id": 987654321,
+  "scope": "job",
+  "host": "dell-01",
+  "vm": "vm-7",
+  "kind": "job.started",
+  "data": {
+    "runner": "forge-dell-01-3"
+  }
+}
