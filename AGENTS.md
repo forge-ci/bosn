@@ -148,6 +148,14 @@ living implementation spec.
   ≥ 2.39), Windows x86_64, and both Darwin targets. No sdist: building Bosn from source
   needs the Rust toolchain and the staging backend, so an unsupported platform should get
   "no matching distribution" rather than a failed compile.
+- **Debug symbols ship as GitHub release sidecars only (REL-009, #906).** `[profile.release]`
+  keeps `debug = "line-tables-only"`, `strip = "none"` and `split-debuginfo = "off"`; the
+  backend sets `packed` for Darwin targets. After `uv build`, `ci/stage_debug_symbols.py stage`
+  carves each wheel binary (Linux `objcopy --only-keep-debug` / `strip --strip-debug` /
+  `--add-gnu-debuglink`, macOS UUID-matched `.dSYM` + `strip -x`, Windows GUID-matched `.pdb`).
+  The release attaches one `bosn-v<version>-<triple>-symbols.tar.zst` per target, all listed
+  in `SHA256SUMS`. A missing sidecar fails `collect`, and `check-wheels` fails any wheel that
+  carries DWARF or a `.debug`/`.dSYM`/`.pdb`/`-symbols.tar.zst` file: symbols never go to PyPI.
 - **PyPI uses trusted publishing** (OIDC), like kernal-api's crates.io release: no PyPI
   token is stored. It needs `vars.PUBLISH_PYPI == 'true'` and the pypi.org trusted
   publisher for `bosn`: repository `forge-ci/bosn`, workflow `auto-release.yml`,
@@ -207,9 +215,12 @@ living implementation spec.
 
 The `rust` job compiles the workspace once per edit. Restructure it; never drop a check.
 
-- **Lint never runs under bosn; `soldr lint` only.** The local gate replays the `rust`
-  and `linux` jobs in bosn, so no replayed job holds a lint step (GATE-016): rustfmt,
-  Clippy, ruff, pyright and the repository guards run in the
+- **The push attests lint only (GATE-019, decided 2026-11-28).** `./push` execs
+  `prooft --push`; its one lane (`ci/push_gate.py`) runs `ci-lint local-gate run` over the
+  host lint lanes. The `rust` job (self-hosted pool for same-repository PRs) and the
+  `linux` job run every test in CI on every PR; neither is attested or skipped.
+- **Lint never runs under bosn; `soldr lint` only.** No CI test job holds a lint step
+  (GATE-016): rustfmt, Clippy, ruff, pyright and the repository guards run in the
   remote `lint` job. Its two commands are the gate's host soldr lanes, which attest it:
   `lint` (`soldr lint rust --check --locked` with the test build's features, plus the
   Cargo.toml `extra` commands) and `lint-widget` (the same over
@@ -229,16 +240,6 @@ The `rust` job compiles the workspace once per edit. Restructure it; never drop 
 - **No lane-input narrowing for the Rust lane yet.** Rust tests read `docs/` (`ci.schema.json`,
   `macos-guest.md`), `bosn.toml` and `tests/fixtures/`, so a docs or fixture exclusion is
   unsafe without the per-path input evidence GATE-007 requires.
-- **The tests lane excludes Rust test sources (decided 2026-10-10).** `local-gate.toml`'s
-  `tests` lane excludes `crates/**/tests/**/*.rs`, `crates/**/tests.rs` and
-  `crates/**/*_tests.rs`, so a test-only Rust edit reuses the lane's GATE-007 pass and does
-  not rebuild the dev wheel. It is safe because those files are declared only behind
-  `#[cfg(test)]` (or are integration-test targets) and never reach the wheel, and because
-  the `rust` job also runs every tests-lane check that reads them (`lint_file_length`,
-  `lint_include_base`, `test_publish_amalgamate`). `tests/test_tests_lane_inputs.py`
-  enforces both; extend that list when a tests-lane check starts reading Rust sources.
-  The rust lane keeps the whole tree. A non-test Rust edit still rebuilds the wheel: it
-  is a real wheel input. No other lane exclusion until it has the same evidence.
 
 ## Toolchain note (host hazard)
 

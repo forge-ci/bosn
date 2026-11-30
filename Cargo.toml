@@ -11,6 +11,18 @@ exclude = ["crates/bosn-widget"]
 [workspace.package]
 version = "0.1.33"
 
+# REL-009 (bosn#906): released binaries must be symbolizable. Keep line
+# tables (function, file and line for a backtrace) and never strip at build
+# time: ci/stage_debug_symbols.py carves the debug info out of the wheel's
+# binaries after the link into per-target GitHub release sidecars, so PyPI
+# wheels stay stripped. Linux keeps the DWARF in the link (`off`) because the
+# post-link carve-out also captures std and C dependencies; the backend
+# overrides `packed` for Darwin targets so Cargo's dsymutil writes a .dSYM.
+[profile.release]
+debug = "line-tables-only"
+strip = "none"
+split-debuginfo = "off"
+
 [workspace.lints.clippy]
 cognitive_complexity = "warn"
 too_many_lines = "warn"
