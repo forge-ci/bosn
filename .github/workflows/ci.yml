@@ -47,10 +47,10 @@ jobs:
   # this cancels the older one. No `needs:`; only the end-of-queue janitor
   # depends on it (local-gate.toml exempts it from verify).
   cancel-superseded:
-    needs: verify
     name: Cancel superseded queue runs
     if: ${{ !cancelled() && github.event_name == 'merge_group' }}
-    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
+    # Cancel stale queue runs before waiting for attestation or a Dell slot.
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -124,9 +124,6 @@ jobs:
 
   # GATE-010 publishes each valid Ci-Attestation to its lineage-keyed cache.
   ci-pre:
-    needs: verify
-    with:
-      pool-unavailable: ${{ needs.verify.outputs.pool-unavailable }}
     uses: ./.github/workflows/ci-pre.yml
     permissions:
       contents: read
