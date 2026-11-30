@@ -21,7 +21,7 @@ RUST_FMT_CHECKS: list[list[str]] = [
 CHECKS: list[list[str]] = [
     ["ruff", "format", "--check", "."],
     ["ruff", "check", "."],
-    ["pyright"],
+    ["basedpyright"],
     *RUST_FMT_CHECKS,
     # Full resolution is essential: --no-deps accepts a stale widget lockfile.
     [

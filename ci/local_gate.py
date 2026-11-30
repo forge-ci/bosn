@@ -6,9 +6,9 @@ individual diagnostic commands and never proves or stamps a gate pass.
 
 - lint: the attested host soldr lanes `lint` and `lint-widget`. Lint never
   runs under bosn; `soldr lint` only: rustfmt and Clippy (both scopes), then
-  its Cargo.toml extras (the kernal-api boundary, ruff, pyright, the
+  its Cargo.toml extras (the kernal-api boundary, ruff, basedpyright, the
   repository guards and the local-gate definition itself).
-- py-static: ruff and pyright over the Python sources.
+- py-static: ruff and basedpyright over the Python sources.
 - guards: the repository lints (CI policy, Ctrl-C handlers, vcpkg) and the
   local-gate definition itself.
 - tests: the Python and Rust suites, isolated in bosn (GATE-005): bosn's
@@ -68,7 +68,7 @@ LANES: dict[str, list[list[str]]] = {
         SYNC,
         [*TOOL, "ruff", "format", "--check", "."],
         [*TOOL, "ruff", "check", "."],
-        [*TOOL, "pyright"],
+        [*TOOL, "basedpyright"],
     ],
     "guards": [
         [*PY, "ci/lint_kbi.py"],

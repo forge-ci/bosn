@@ -13,14 +13,7 @@
 # and is itself a trust surface. Pushes to main always run every job, and a
 # release always ignores attestations.
 version: 1
-# prooft runner lane (forge-ci/ci.yml GATE-014/017/019, owner directive
-# 2026-11-28): `./push` execs `prooft --push`, which runs this lint-stage lane
-# on the host and then pushes and opens the PR. The lane (ci/push_gate.py)
-# runs `ci-lint local-gate run` over local-gate.toml's lint-only lanes (lint,
-# lint-widget; host soldr lint, never bosn: GATE-016), which stamps the
-# `Local-Gate:` and `Ci-Attestation:` trailers; prooft then stamps this lane's
-# own gates in place of ci-lint's records. Tests are never attested here: the
-# `rust` job (self-hosted pool) and the `linux` job run them on every PR.
+# Prooft runs the host validation lanes in local-gate.toml. Test execution stays in CI.
 lanes:
   lint:
     stage: lint
@@ -30,13 +23,35 @@ gates:
   # and `lint-widget` run the remote `lint` job's commands and attest it.
   rust/all/fmt: {lane: lint}                          # rustfmt, workspace
   rust/x86_64-unknown-linux-gnu/clippy: {lane: lint}  # Clippy, every target, test features
-  python/all/lint: {lane: lint}                       # ruff, pyright, repository guards, policy
+  python/all/basedpyright: {lane: lint}
+  python/all/ruff-check: {lane: lint}
+  python/all/ruff-format: {lane: lint}
+  general/all/static: {lane: lint}                    # repository guards and policy
   rust/x86_64-unknown-linux-gnu/widget-lint: {lane: lint-widget}  # widget rustfmt + Clippy
   rust/all/boundary: {lane: lint}                     # kernal-api boundary (a soldr lint extra)
+  rust/x86_64-unknown-linux-gnu/check: {lane: check}
+  rust/x86_64-unknown-linux-gnu/link-workspace-targets: {lane: link-workspace-targets}
+  rust/x86_64-unknown-linux-gnu/link-widget-targets: {lane: link-widget-targets}
+  rust/x86_64-unknown-linux-gnu/wheel-check: {lane: check-wheel-linux}
+  rust/x86_64-pc-windows-msvc/wheel-check: {lane: check-wheel-windows}
+  rust/x86_64-apple-darwin/wheel-check: {lane: check-wheel-darwin-x64}
+  rust/aarch64-apple-darwin/wheel-check: {lane: check-wheel-darwin-arm64}
+  rust/x86_64-pc-windows-msvc/link-daemon-target: {lane: link-windows-daemon-target}
 jobs:
   ci.yml:lint:
     - rust/all/fmt
     - rust/x86_64-unknown-linux-gnu/clippy
-    - python/all/lint
+    - python/all/basedpyright
+    - python/all/ruff-check
+    - python/all/ruff-format
+    - general/all/static
     - rust/x86_64-unknown-linux-gnu/widget-lint
     - rust/all/boundary
+    - rust/x86_64-unknown-linux-gnu/check
+    - rust/x86_64-unknown-linux-gnu/link-workspace-targets
+    - rust/x86_64-unknown-linux-gnu/link-widget-targets
+    - rust/x86_64-unknown-linux-gnu/wheel-check
+    - rust/x86_64-pc-windows-msvc/wheel-check
+    - rust/x86_64-apple-darwin/wheel-check
+    - rust/aarch64-apple-darwin/wheel-check
+    - rust/x86_64-pc-windows-msvc/link-daemon-target

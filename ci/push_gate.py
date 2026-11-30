@@ -1,8 +1,7 @@
 """prooft's `lint` lane for `./push` (forge-ci/ci.yml GATE-014/017/019).
 
-Runs `ci-lint local-gate run` -- the lint-only lanes in local-gate.toml
-(lint, lint-widget: host `soldr lint`, never bosn) -- with ci.toml's `linter`
-pin, the one CI checks out. The gate amends HEAD's message with the
+Runs the host lint and compile lanes in local-gate.toml using the same
+ci-lint pin as CI. The gate amends HEAD's message with the
 tree-bound `Local-Gate:` and per-gate `Ci-Attestation:` trailers CI's verify
 job checks; prooft accepts a message-only amend. Tests are not run here: CI
 runs them (owner directive 2026-11-28).
