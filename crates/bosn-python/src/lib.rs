@@ -3,6 +3,7 @@
 //! Product policy stays in Rust.  This extension only converts Python values
 //! into the typed Rust client and maps its result into immutable Python values.
 
+use bosn_core::cache_retention::CacheRetentionRequest;
 use bosn_core::{parse_and_plan_compose_yaml, parse_setup_config_locator};
 use bosn_service::{
     Client as ServiceClient, DoctorReport as ServiceDoctorReport, JobLogPage as ServiceJobLogPage,
@@ -791,6 +792,15 @@ fn run_mcp(state_dir: PathBuf, py: Python<'_>) -> PyResult<()> {
         .map_err(PyRuntimeError::new_err)
 }
 
+/// Return ordered verdicts and budget warnings for a JSON cache retention request.
+#[pyfunction]
+fn plan_cache_retention(request_json: &str) -> PyResult<String> {
+    let request: CacheRetentionRequest = serde_json::from_str(request_json)
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    serde_json::to_string(&request.plan())
+        .map_err(|error| PyRuntimeError::new_err(error.to_string()))
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Client>()?;
@@ -820,6 +830,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<ComposePlan>()?;
     module.add_function(wrap_pyfunction!(native_version, module)?)?;
     module.add_function(wrap_pyfunction!(protocol_version, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_cache_retention, module)?)?;
     module.add_function(wrap_pyfunction!(plan_compose_yaml, module)?)?;
     module.add_function(wrap_pyfunction!(run_mcp, module)?)?;
     Ok(())

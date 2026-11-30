@@ -36,6 +36,8 @@ mod act;
 mod args;
 #[path = "bosn/bounded_output.rs"]
 mod bounded_output;
+#[path = "bosn/cache_retention.rs"]
+mod cache_retention;
 #[path = "bosn/capacity.rs"]
 mod capacity;
 #[path = "bosn/capacity_daemon.rs"]
@@ -129,6 +131,7 @@ fn main() {
         "capacity" => capacity::run(arguments),
         "registry" => run_registry(arguments),
         "gc" => run_gc(arguments),
+        "cache-retention" => cache_retention::run(arguments),
         "scan" => run_scan(arguments),
         "secret" => secret::run(arguments),
         _ => usage(),
@@ -210,6 +213,7 @@ fn compose_failure(error: &str) -> ! {
 }
 
 fn usage() -> ! {
+    eprintln!("   or: {}", cache_retention::USAGE);
     eprintln!(
         "   or: bosn act plan --workspace WORKSPACE --workflow RELATIVE_YML --event pull_request|push|release --mode minimal|test|full --sha 40_HEX --act-version VERSION [--act-bin PATH] [--job ID] [--json]"
     );
