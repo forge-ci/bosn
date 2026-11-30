@@ -4,7 +4,7 @@
 # table lives and dies with the engine.
 #   lease <max> <holder...>  -> "slot N" | "preparing" | "retiring" | "full"
 #   ready                    -> "ok"  (the maker prepared the engine)
-#   release <n>              -> "ok"
+#   release <n> <run>        -> "ok" | "stale"
 #   survey                   -> "held N <holder>"..., "idle S", flags
 #   request                  -> "ok"  (retire once empty)
 #   retire                   -> survey, then "begun" when none is held
@@ -47,6 +47,9 @@ lease | lease-native)
   ;;
 release)
   case "$1" in *[!0-9]* | '') echo "bad slot" >&2; exit 2 ;; esac
+  if [ ! -f "$d/$1/holder" ]; then echo stale; exit 0; fi
+  read -r run _rest < "$d/$1/holder"
+  if [ "$run" != "$2" ]; then echo stale; exit 0; fi
   rm -rf "${d:?}/$1"
   touch "$d/last"
   echo ok

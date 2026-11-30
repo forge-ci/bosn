@@ -227,7 +227,16 @@ impl RunScope {
 /// Close the admission of run `label` (a canonical run UUID), whatever
 /// slot it holds. Idempotent.
 pub fn close_run_script(label: &str) -> String {
-    format!("{} close --run {label}", serve())
+    let bucket = &label[..2];
+    let status = status_script();
+    let serve = serve();
+    // A bounded set of locks coordinates close across daemons sharing an
+    // engine. Check under the lock so an already closed run is skipped.
+    format!(
+        "exec 7>{SERVE_DIR}/close-{bucket}.lock; flock -x 7; \
+         status=$({status}); \
+         if printf '%s\\n' \"$status\" | grep -Fq '\"{label}\"'; then {serve} close --run {label}; fi"
+    )
 }
 
 /// Print serve's health, whose `runs` are the run IDs it holds admitted.
@@ -431,12 +440,7 @@ mod tests {
             "{{\"run_id\":\"{RUN}\",\"slot\":3,\"limits\":{{\"memory_bytes\":7516192768,\"nano_cpus\":4000000000,\"pids\":3840}}}}"
         )), "{admit}");
         assert!(admit.ends_with("serve.sock admit"), "{admit}");
-        assert_eq!(
-            scope.close_script(),
-            format!(
-                "/var/lib/docker/bosn-ci/bin/act serve --socket /var/lib/docker/bosn-ci/serve/serve.sock close --run {RUN}"
-            )
-        );
+        assert!(scope.close_script().contains(&format!("close --run {RUN}")));
         assert_eq!(
             doctor_args(true),
             [
@@ -446,6 +450,41 @@ mod tests {
                 "/var/lib/docker/bosn-ci/serve/serve.sock",
                 "--json"
             ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn concurrent_orphan_reapers_close_the_admission_once() {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().to_str().unwrap();
+        std::fs::create_dir_all(root.path().join("bin")).unwrap();
+        std::fs::create_dir_all(root.path().join("serve")).unwrap();
+        std::fs::write(root.path().join("admitted"), RUN).unwrap();
+        let act = root.path().join("bin/act");
+        std::fs::write(
+            &act,
+            format!(
+                "#!/bin/sh\ncase \"$4\" in\nstatus) if [ -f '{work}/admitted' ]; then printf '{{\"runs\":[\"%s\"]}}\\n' '{RUN}'; else echo '{{\"runs\":[]}}'; fi ;;\nclose) echo close >>'{work}/closes'; sleep 0.2; rm -f '{work}/admitted'; echo '{{}}' ;;\nesac\n"
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&act, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let script = close_run_script(RUN).replace(ENGINE_WORK, work);
+        let spawn = || {
+            std::process::Command::new("timeout")
+                .args(["5", "sh", "-ec", &script])
+                .spawn()
+                .unwrap()
+        };
+        let mut first = spawn();
+        let mut second = spawn();
+        assert!(first.wait().unwrap().success());
+        assert!(second.wait().unwrap().success());
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("closes")).unwrap(),
+            "close\n"
         );
     }
 

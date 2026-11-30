@@ -143,13 +143,26 @@ impl MachineEngine for FakeBackend {
             Ok(Leased::Slot(slot))
         })
     }
-    fn release_slot<'a>(&'a self, engine: &'a str, slot: u16) -> BoxFuture<'a, Result<(), String>> {
+    fn release_slot<'a>(
+        &'a self,
+        engine: &'a str,
+        slot: u16,
+        run: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
         Box::pin(async move {
             let mut tables = self.machine.tables.lock().unwrap();
             let table = tables.entry(engine.into()).or_default();
-            table.held.remove(&slot);
-            table.idle_secs = 0;
-            Ok(())
+            if table
+                .held
+                .get(&slot)
+                .is_some_and(|holder| holder.run == run)
+            {
+                table.held.remove(&slot);
+                table.idle_secs = 0;
+                Ok(true)
+            } else {
+                Ok(false)
+            }
         })
     }
     fn survey<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<Survey, String>> {

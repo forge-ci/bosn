@@ -70,6 +70,7 @@ pub struct Lease {
     pub engine_id: String,
     pub engine_name: String,
     pub slot: u16,
+    run: String,
     /// Frozen by the leased engine, independently of a run's template plan.
     pub tool_generation: Option<bosn_registry::act::ActToolGenerationBinding>,
     /// The engine's own memory, CPU and process limits, to size the run from.
@@ -101,11 +102,12 @@ struct Held {
 }
 
 impl Held {
-    fn lease(&self, slot: u16) -> Lease {
+    fn lease(&self, slot: u16, run: &str) -> Lease {
         Lease {
             engine_id: self.id.clone(),
             engine_name: self.name.clone(),
             slot,
+            run: run.into(),
             tool_generation: self.identity.tool_generation().cloned(),
             memory_bytes: self.memory_bytes,
             nano_cpus: self.nano_cpus,
@@ -272,7 +274,7 @@ impl SharedEngine {
         match machine.lease_slot(&current.id, holder).await? {
             Leased::Slot(slot) => {
                 current.slots.insert(slot, holder.run.clone());
-                Ok(Step::Leased(current.lease(slot)))
+                Ok(Step::Leased(current.lease(slot, &holder.run)))
             }
             Leased::Preparing => Ok(Step::Wait(format!(
                 "the machine's shared engine {} is still being prepared",
@@ -362,7 +364,9 @@ impl SharedEngine {
     /// Give a slot back.
     pub async fn release(&self, lease: Lease) {
         if let Ok(machine) = self.machine()
-            && let Err(error) = machine.release_slot(&lease.engine_id, lease.slot).await
+            && let Err(error) = machine
+                .release_slot(&lease.engine_id, lease.slot, &lease.run)
+                .await
         {
             // An engine that is gone took its slot table with it.
             daemon_log!(
@@ -374,6 +378,7 @@ impl SharedEngine {
         let mut held = self.held.lock().await;
         if let Some(current) = held.as_mut()
             && current.id == lease.engine_id
+            && current.slots.get(&lease.slot) == Some(&lease.run)
         {
             current.slots.remove(&lease.slot);
         }

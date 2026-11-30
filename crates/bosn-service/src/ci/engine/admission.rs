@@ -56,15 +56,14 @@ impl DockerActBackend {
         match self.admit_once(engine, scope).await {
             Err(error) if slot_taken(&error) => {
                 let closed = self.close_orphans(engine).await?;
-                if closed.is_empty() {
-                    return Err(error);
+                if !closed.is_empty() {
+                    daemon_log!(
+                        "bosn ci: closed {} orphaned act serve admission(s) ({}) before admitting run {}",
+                        closed.len(),
+                        closed.join(", "),
+                        scope.label()
+                    );
                 }
-                daemon_log!(
-                    "bosn ci: closed {} orphaned act serve admission(s) ({}) before admitting run {}",
-                    closed.len(),
-                    closed.join(", "),
-                    scope.label()
-                );
                 self.admit_once(engine, scope).await
             }
             other => other,
@@ -99,13 +98,16 @@ impl DockerActBackend {
             if RunScope::new(&run, 0, super::RunLimits::within_engine(0, 0, 0)).is_err() {
                 continue;
             }
-            self.checked(
-                "act serve close (orphaned admission)",
-                Self::exec(engine, &close_run_script(&run)),
-                CLEANUP_DEADLINE,
-            )
-            .await?;
-            closed.push(run);
+            let reply = self
+                .checked(
+                    "act serve close (orphaned admission)",
+                    Self::exec(engine, &close_run_script(&run)),
+                    CLEANUP_DEADLINE,
+                )
+                .await?;
+            if !reply.trim().is_empty() {
+                closed.push(run);
+            }
         }
         Ok(closed)
     }
