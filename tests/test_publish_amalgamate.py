@@ -187,6 +187,12 @@ def test_the_real_tree_amalgamates_into_one_crate(amalgamated: Path) -> None:
         assert not re.search(rf"^{re.escape(crate)}\s*=", manifest, re.MULTILINE)
 
 
+def test_exported_daemon_macro_keeps_its_module_path(amalgamated: Path) -> None:
+    service = (amalgamated / "src/service/mod.rs").read_text(encoding="utf-8")
+    assert "pub use crate::daemon_log;" in service
+    assert "$crate::service::__daemon_log" in service
+
+
 def test_the_facade_covers_every_internal_dependency_and_feature() -> None:
     # In the workspace Cargo unifies features across crates, so a gap only
     # shows up in the published crate (#323: float_roundtrip on serde_json).

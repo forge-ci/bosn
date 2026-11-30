@@ -100,6 +100,11 @@ def prepare_bosn_crate_for_publish(
                 module=module.module,
                 module_map=module_map,
             )
+            if relative == Path("mod.rs"):
+                # Macro exports still live at the published crate's root. The
+                # copied sources and CLI reference the former crate as a module.
+                exported = re.findall(r"#\[macro_export\]\s*macro_rules!\s+(\w+)", text)
+                text += "".join(f"\npub use crate::{name};\n" for name in exported)
             target.write_text(text, encoding="utf-8")
             relocate_includes(target, original=original, crate_dir=crate_dir, facade=facade)
 
