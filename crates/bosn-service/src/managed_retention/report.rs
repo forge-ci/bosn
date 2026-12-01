@@ -6,7 +6,7 @@ use bosn_core::ResourceKind;
 use bosn_core::retention::RetentionPolicy;
 use bosn_engine::DockerEngine;
 
-use super::{ManagedRetentionOutcome, SetupContainerReport, managed_retention_pass};
+use super::{ManagedRetentionOutcome, SetupContainerReport, pressure, retention_with_backing_disk};
 use crate::diagnostics::ManagedRetentionSummary;
 
 /// The unattended pass the daemon runs on its maintenance interval.
@@ -54,18 +54,18 @@ pub fn maintenance_pass_with(
     policy: RetentionPolicy,
 ) -> MaintenanceOutcome {
     let apply = auto_retention_enabled(state_dir);
-    // #545: an idle keepalive is "running" and so held as in use forever. Stop the provably idle
-    // ones first, so this same pass can reclaim them and the volumes they pinned.
+    let backing_disk = pressure::backing_volume_disk();
+    let retire_idle =
+        apply && !backing_disk.is_some_and(bosn_core::retention::DiskSpace::under_pressure);
+    // An idle keepalive holds its volumes until it stops. Observe them after retiring it.
     let mut stopped_idle = Vec::new();
-    if apply {
+    if retire_idle {
         stop_idle(engine, state_dir, policy.container_ttl, &mut stopped_idle);
     }
-    let retention = managed_retention_pass(engine, state_dir, policy, apply);
+    let retention = retention_with_backing_disk(engine, state_dir, policy, apply, backing_disk);
     report_pass(&retention);
-    // #769: only the pass measures the footprint, and over the ceiling it shortens this gate.
-    // Measuring first would cost a second `docker system df -v`, so a keepalive this stops
-    // is reclaimed by the next pass rather than this one.
-    if apply && retention.container_ttl < policy.container_ttl {
+    // The footprint check can shorten the container gate for the next pass.
+    if retire_idle && retention.container_ttl < policy.container_ttl {
         stop_idle(
             engine,
             state_dir,

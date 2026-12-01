@@ -132,9 +132,6 @@ impl SetupContainerReport {
 }
 
 /// Run one managed-retention pass.
-///
-/// `apply` is the only thing that mutates the engine. A preview still pays for a full read,
-/// because a preview that cannot prove ownership is not a preview.
 #[must_use]
 pub fn managed_retention_pass(
     engine: &DockerEngine,
@@ -142,9 +139,22 @@ pub fn managed_retention_pass(
     policy: RetentionPolicy,
     apply: bool,
 ) -> ManagedRetentionOutcome {
-    // #545: setup containers and manifest volumes carry only the setup label set; their
-    // ownership proof is this registry's record of creating them. Any daemon may also
-    // reclaim for abandoned registries (see `catalog`). Unreadable sources prove nothing.
+    retention_with_backing_disk(
+        engine,
+        state_dir,
+        policy,
+        apply,
+        pressure::backing_volume_disk(),
+    )
+}
+
+fn retention_with_backing_disk(
+    engine: &DockerEngine,
+    state_dir: &Path,
+    policy: RetentionPolicy,
+    apply: bool,
+    backing_disk: Option<bosn_core::retention::DiskSpace>,
+) -> ManagedRetentionOutcome {
     let authority = authority::Authority::load(state_dir, true);
     let our_registry = authority.our().map(str::to_owned);
     let (artifacts, stopped_containers, refusal, df) = observe_owned(engine, &authority);
@@ -152,8 +162,7 @@ pub fn managed_retention_pass(
         stopped: stopped_containers,
     };
 
-    // An incomplete read must not authorize a removal. This is the rule the unmanaged census
-    // follows too, and for the same reason: "we could not see it" is not "it is safe".
+    // An incomplete read cannot authorize removal.
     if let Some(detail) = refusal {
         return ManagedRetentionOutcome {
             summary: ManagedRetentionSummary {
@@ -176,22 +185,15 @@ pub fn managed_retention_pass(
         };
     }
 
-    // #508: owned allocation has its own ceiling, separate from free disk.
-    let mut footprint = bosn_core::retention::OwnedFootprint::of(&artifacts);
-    // #771: an image's inspect size repeats every layer it shares.
-    let owned_images = artifacts
-        .iter()
-        .filter(|artifact| artifact.kind == ResourceKind::Image)
-        .map(|artifact| artifact.id.as_str());
-    if let Some(bytes) = df.and_then(|df| df.image_bytes(owned_images)) {
-        footprint.images = bytes;
-    }
-    let policy = pressure::policy_for_footprint(policy, footprint);
+    let policy = pressure::policy_for_footprint(policy, &artifacts, df.as_ref());
     let mut facts = workspaces::observe(&artifacts);
     merged_branches::observe(&mut facts);
     image_facts::observe(engine, &artifacts, &mut facts, &authority);
     let plan = plan_managed_with(&artifacts, our_registry.as_deref(), policy, &facts);
-    let compaction_advisory = pressure::compaction_advisory(engine, &plan);
+    let backing_pressure =
+        backing_disk.is_some_and(bosn_core::retention::DiskSpace::under_pressure);
+    let compaction_advisory = pressure::compaction_advisory(engine, &plan, backing_pressure);
+    let apply = apply && !backing_pressure;
     let mut removed = 0_u64;
     let mut removed_bytes = 0_i128;
     let mut failed = 0_u64;
@@ -199,8 +201,6 @@ pub fn managed_retention_pass(
 
     if apply {
         for candidate in &plan.candidates {
-            // Re-verify this exact object immediately before removing it. A container that
-            // started while the pass was running must never be removed by a stale plan.
             let outcome = revalidate(
                 engine,
                 state_dir,
@@ -233,7 +233,6 @@ pub fn managed_retention_pass(
                 }
             }
         }
-        // #545: forget abandoned registries this pass (or an earlier one) emptied.
         catalog::forget_emptied(engine, authority.abandoned());
     }
 
@@ -539,8 +538,7 @@ enum Recheck {
     Reclaimable(Option<i128>),
 }
 
-/// Re-check one candidate immediately before its removal.
-/// Returns bytes from the fresh read, never the plan snapshot; absence is `Recheck::Gone`.
+/// Recheck a candidate and return its fresh size or absence.
 fn revalidate(
     engine: &DockerEngine,
     state_dir: &Path,
@@ -560,8 +558,6 @@ fn revalidate(
                 return Err(format!("container {} could not be re-read", candidate.id));
             };
             let Some(entry) = entries.into_iter().next() else {
-                // Already gone: the desired state is reached, not a failure. Nothing was
-                // reclaimed, so nothing is accounted for either.
                 return Ok(Recheck::Gone);
             };
             (
@@ -582,9 +578,7 @@ fn revalidate(
                 return Ok(Recheck::Gone);
             };
             let in_use = !volume_is_unused(engine, &entry.name, options);
-            // The pass's `system df` measurement stands in for a fresh one here: re-walking the
-            // volume per removal is the slow probe #538 avoids, and a volume no container mounts
-            // (which this re-check proves) cannot have changed size since the pass began.
+            // An unmounted volume can reuse the earlier `system df` measurement (#538).
             (
                 entry.name.clone(),
                 entry.labels.clone(),
@@ -633,10 +627,7 @@ fn revalidate(
         bytes,
         age_seconds: Some(proven.age),
     };
-    if candidate
-        .eager
-        .is_some_and(|reason| !workspaces::recheck(&fresh, reason))
-    {
+    if !workspaces::recheck(&fresh, candidate.eager) {
         return Err(format!("{} workspace safety changed", candidate.id));
     }
     match classify_managed(&fresh, our_registry, policy.recheck_gates()).hold {
@@ -989,6 +980,7 @@ mod image_facts;
 mod images;
 mod merged_branches;
 mod pressure;
+pub use pressure::backing_volume_under_pressure;
 pub(crate) mod registered;
 mod running;
 mod sizes;

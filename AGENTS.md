@@ -637,7 +637,9 @@ budget) are unchanged; each early removal logs its reason, and `bosn gc owned` r
 and two consecutive maintenance observations. Present workspaces qualify for branch-merged
 or family-cap only with an attached HEAD, a clean worktree (including untracked
 files), and no commits missing from upstream. Unknown upstream or git errors keep work.
-The service reads git off the async lane and repeats safety before eager removal.
+The service reads git off the async lane. A known checkout with dirty, unpushed,
+detached or uncertain work is also held past TTL and under disk pressure.
+Managed removals and idle keepalive stops repeat the applicable workspace check.
 
 **Workspace identity (#777).** Windows drive, MSYS, WSL and verbatim/UNC spellings
 use one pure normalization over explicit path-style and filesystem case facts. The service

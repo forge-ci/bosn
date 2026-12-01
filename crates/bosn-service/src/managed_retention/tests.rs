@@ -336,6 +336,36 @@ fn removed_bytes_reflects_the_size_the_recheck_measured() {
     );
 }
 
+#[test]
+fn backing_pressure_advises_and_defers_eviction_on_every_pass() {
+    use bosn_core::retention::{DiskSpace, PRESSURE_FREE_BYTES};
+
+    let (engine, _) = fake_docker(&[Some(1_000), Some(1_000)]);
+    let dir = state_dir_with_registry("backing-pressure");
+    let pass = |free_bytes| {
+        super::retention_with_backing_disk(
+            &engine,
+            &dir,
+            RetentionPolicy::default(),
+            true,
+            Some(DiskSpace {
+                free_bytes,
+                total_bytes: PRESSURE_FREE_BYTES * 5,
+            }),
+        )
+    };
+    for _ in 0..2 {
+        let outcome = pass(PRESSURE_FREE_BYTES - 1);
+        assert!(outcome.summary.compaction_advisory);
+        assert!(!outcome.summary.applied);
+        assert_eq!(outcome.summary.planned, 1);
+        assert_eq!(outcome.summary.removed, 0);
+    }
+    let outcome = pass(PRESSURE_FREE_BYTES);
+    assert!(outcome.summary.applied);
+    assert_eq!(outcome.summary.removed, 1);
+}
+
 /// #522: a size the engine does not report is unmeasured, not the plan's stale value.
 ///
 /// Falling back to the plan's number here would claim bytes that were never measured on this

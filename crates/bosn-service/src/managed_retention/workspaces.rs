@@ -27,14 +27,7 @@ pub(super) fn observe(artifacts: &[ObservedArtifact]) -> EagerFacts {
 fn observe_with(artifacts: &[ObservedArtifact], absent: &mut BTreeSet<String>) -> EagerFacts {
     let workspaces: BTreeSet<&str> = artifacts
         .iter()
-        .filter(|artifact| matches!(artifact.kind, ResourceKind::Volume | ResourceKind::Image))
-        .filter(|artifact| {
-            artifact.kind == ResourceKind::Image
-                || matches!(
-                    artifact.labels.get(LABEL_SCOPE).map(String::as_str),
-                    Some("stack" | "spec")
-                )
-        })
+        .filter(|artifact| has_workspace_scope(artifact))
         .filter_map(|artifact| artifact.labels.get(LABEL_WORKSPACE).map(String::as_str))
         .filter(|workspace| Path::new(workspace).is_absolute())
         .collect();
@@ -67,6 +60,17 @@ fn observe_with(artifacts: &[ObservedArtifact], absent: &mut BTreeSet<String>) -
     facts
 }
 
+fn has_workspace_scope(artifact: &ObservedArtifact) -> bool {
+    match artifact.kind {
+        ResourceKind::Container | ResourceKind::Image => true,
+        ResourceKind::Volume => matches!(
+            artifact.labels.get(LABEL_SCOPE).map(String::as_str),
+            Some("stack" | "spec")
+        ),
+        _ => false,
+    }
+}
+
 /// Uncertainty, detached HEAD, and a missing upstream all keep the workspace.
 fn clean_checkout(directory: &Path) -> bool {
     clean_with(|args| super::merged_branches::command("git", directory, args))
@@ -85,18 +89,21 @@ fn clean_with(mut git: impl FnMut(&[&str]) -> std::io::Result<String>) -> bool {
         && git(&["rev-list", "--count", "@{upstream}..HEAD"]).is_ok_and(|count| count == "0")
 }
 
-/// Repeat workspace safety immediately before an eager removal without advancing observations.
+/// Repeat workspace safety before removal without advancing absence observations.
 pub(super) fn recheck(
     artifact: &ObservedArtifact,
-    reason: bosn_core::retention::EagerReason,
+    reason: Option<bosn_core::retention::EagerReason>,
 ) -> bool {
     use bosn_core::retention::EagerReason;
+    if !has_workspace_scope(artifact) {
+        return reason.is_none();
+    }
     let Some(workspace) = artifact.labels.get(LABEL_WORKSPACE) else {
-        return false;
+        return reason.is_none();
     };
     let path = Path::new(workspace);
     match reason {
-        EagerReason::WorkspaceGone => {
+        Some(EagerReason::WorkspaceGone) => {
             path.symlink_metadata()
                 .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
                 && path.parent().is_some_and(Path::is_dir)
@@ -105,11 +112,17 @@ pub(super) fn recheck(
                     .and_then(|state| state.lock().ok())
                     .is_some_and(|state| state.contains(workspace))
         }
-        EagerReason::BranchMerged => {
+        Some(EagerReason::BranchMerged) => {
             clean_checkout(path) && super::merged_branches::still_merged(path)
         }
-        EagerReason::FamilyCap => clean_checkout(path),
+        Some(EagerReason::FamilyCap) => clean_checkout(path),
+        None => checkout_safe(workspace),
     }
+}
+
+pub(super) fn checkout_safe(workspace: &str) -> bool {
+    let path = Path::new(workspace);
+    !path.is_absolute() || common_dir(path).is_none() || clean_checkout(path)
 }
 
 #[cfg(test)]
@@ -251,5 +264,41 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn apply_rechecks_actual_dirty_and_unpushed_git_work() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        let git =
+            |args: &[&str]| super::super::merged_branches::command("git", path, args).unwrap();
+        git(&["init", "--initial-branch=main"]);
+        let source = path.join("tracked");
+        write(&source, "original\n");
+        git(&["add", "tracked"]);
+        let commit = |message: &str| {
+            git(&[
+                "-c",
+                "user.name=Bosn",
+                "-c",
+                "user.email=bosn@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-am",
+                message,
+            ])
+        };
+        commit("initial");
+        git(&["branch", "upstream"]);
+        git(&["branch", "--set-upstream-to=upstream"]);
+        let workspace = path.to_str().unwrap();
+        assert!(checkout_safe(workspace));
+        write(&source, "local work\n");
+        assert!(!checkout_safe(workspace), "dirty worktree");
+        commit("local");
+        assert!(!checkout_safe(workspace), "unpushed commit");
+        git(&["branch", "-f", "upstream", "HEAD"]);
+        assert!(checkout_safe(workspace));
     }
 }

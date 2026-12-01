@@ -29,11 +29,13 @@ pub(crate) fn run_doctor(arguments: impl Iterator<Item = std::ffi::OsString>) {
     let scan = doctor_census(&state_dir);
     let registry_storage =
         bosn_registry::registry_storage_usage(&state_dir.join("registry.sqlite3"));
+    let compaction_advisory = bosn_service::managed_retention::backing_volume_under_pressure();
     let value = json!({
         "action": "doctor",
         "daemon": report.daemon,
         "registry": report.registry,
         "registry_storage": registry_storage,
+        "compaction_advisory": compaction_advisory,
         "engine": report.engine,
         "client_version": report.client_version,
         "server_version": report.server_version,
@@ -54,6 +56,9 @@ pub(crate) fn run_doctor(arguments: impl Iterator<Item = std::ffi::OsString>) {
     // something is wrong. #147's failure was silence: the pile grew for 45 hours while the
     // tool was being used. This is the surface that would have caught it.
     doctor_unmanaged_warning(&state_dir, &scan);
+    if compaction_advisory {
+        eprintln!("warning: {}", bosn_core::retention::COMPACTION_ADVISORY);
+    }
 }
 
 /// The whole doctor census budget (#300). The installed-wheel smoke gives doctor 10 s; this

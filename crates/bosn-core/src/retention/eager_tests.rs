@@ -424,3 +424,29 @@ fn seeded_worktree_volume_is_reclaimed_when_gone_while_source_survives() {
     );
     assert!(plan.held.iter().any(|v| v.id == "source"));
 }
+
+#[test]
+fn unfinished_git_work_stays_held_even_under_pressure_and_past_ttl() {
+    let artifacts = [
+        stack_volume("dirty", "/w/dirty", 1000.0),
+        stack_volume("unpushed", "/w/unpushed", 1000.0),
+        stack_volume("clean", "/w/clean", 1000.0),
+    ];
+    let mut observed = facts(
+        &[],
+        &[
+            ("/w/dirty", "/git"),
+            ("/w/unpushed", "/git"),
+            ("/w/clean", "/git"),
+        ],
+    );
+    observed.merged_workspaces = std::mem::take(&mut observed.clean_workspaces);
+    observed.clean_workspaces.insert("/w/clean".into());
+    let plan = plan_managed_with(
+        &artifacts,
+        Some(REGISTRY),
+        RetentionPolicy::default().under_disk_pressure(),
+        &observed,
+    );
+    assert_eq!(ids(&plan), [("clean", None)]);
+}
