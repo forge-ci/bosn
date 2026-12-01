@@ -75,6 +75,12 @@ pub struct EagerFacts {
     pub image_containers: BTreeMap<String, Vec<String>>,
 }
 
+impl EagerFacts {
+    pub(super) fn unfinished_workspace(&self, workspace: &str) -> bool {
+        self.families.contains_key(workspace) && !self.clean_workspaces.contains(workspace)
+    }
+}
+
 /// The workspace and stack of a volume whose identity depends on its workspace.
 struct Key {
     workspace: String,

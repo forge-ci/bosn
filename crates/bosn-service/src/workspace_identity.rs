@@ -183,6 +183,28 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn unc_and_verbatim_unc_share_scoped_volume_names() {
+        let stack = stack();
+        let names = |raw: &str, case| {
+            let identity = canonical_root(raw, PathStyle::Windows, case).unwrap();
+            crate::manifest_runtime::manifest_named_volumes(&stack, raw, &identity, "sha256:abc")
+                .unwrap()
+                .into_iter()
+                .map(|volume| volume.name)
+                .collect::<Vec<_>>()
+        };
+        let native = r"\\Server\Share\Repo";
+        let verbatim = r"\\?\UNC\Server\Share\Repo";
+        for case in [PathCase::Sensitive, PathCase::Insensitive] {
+            assert_eq!(names(native, case), names(verbatim, case));
+        }
+        assert_ne!(
+            names(native, PathCase::Sensitive),
+            names(r"\\Server\Share\repo", PathCase::Sensitive)
+        );
+    }
     #[cfg(unix)]
     #[test]
     fn an_alternate_case_symlink_does_not_change_linux_identity() {

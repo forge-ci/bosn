@@ -559,3 +559,23 @@ fn under_pressure_stopped_containers_use_the_shorter_gate() {
 
 #[path = "eager_tests.rs"]
 mod eager_tests;
+
+#[test]
+fn a_pass_cap_does_not_turn_reclaimable_space_into_a_compaction_advisory() {
+    const GIB_U64: u64 = 1024 * 1024 * 1024;
+    let artifacts = [
+        idle_volume("first", 4.0, 2, false, false),
+        idle_volume("second", 3.0, 2, false, false),
+    ];
+    let disk = Some(DiskSpace {
+        free_bytes: PRESSURE_FREE_BYTES - 3 * GIB_U64,
+        total_bytes: 500 * GIB_U64,
+    });
+    let policy = RetentionPolicy {
+        max_bytes: Some(2 * GIB),
+        ..RetentionPolicy::default().under_disk_pressure()
+    };
+    let plan = plan_managed(&artifacts, Some(REGISTRY), policy);
+    assert_eq!(plan.candidates.len(), 1);
+    assert!(!plan.compaction_advisory(disk));
+}

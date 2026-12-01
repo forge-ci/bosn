@@ -90,6 +90,21 @@ applies the plan without any configuration. Opt out with `retention.toml` in the
 auto_retention = false
 ```
 
+Automatic maintenance waits 20 minutes at daemon startup and after a detected
+resume or wall-clock jump. This covers twice the longest supported follower
+lease. Recorded leases and execution sessions keep their resources protected
+across restart and sleep. Age and disk pressure cannot expire those records.
+
+For Docker Desktop, set `BOSN_DOCKER_BACKING_IMAGE` in the daemon's environment
+and in the shell that runs `bosn doctor`. Use the absolute host path to the
+active `Docker.raw` or `docker_data.vhdx` shown by Docker Desktop's disk image
+settings. Bosn measures free space on the filesystem containing that image.
+Below 100 GiB free or 15% free, the daemon suspends managed eviction and idle
+keepalive stops, and reports the advisory in its log and `bosn gc owned`.
+`bosn doctor` reports the backing-volume advisory from its own measurement.
+Guest eviction frees space inside the image. Reclaiming host space requires
+the platform's manual compaction procedure after a backup.
+
 An absent file, or a file without the key, means **yes**. `true`, `yes` or `1` mean yes; any other
 explicit value (including a typo or a quoted string) means **no**, as does a file that exists but
 cannot be read, because the daemon cannot then prove the operator did not opt out. Opting out

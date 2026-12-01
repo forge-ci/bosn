@@ -6,6 +6,7 @@ pub(crate) mod registry_identity;
 pub(crate) use registry_identity::*;
 mod cleanup_log;
 mod idle_exit;
+mod maintenance_window;
 #[cfg(test)]
 pub(crate) use idle_exit::IdleGate;
 
@@ -438,7 +439,21 @@ impl Service {
             let state_dir = self.state_dir.clone();
             let stop = self.stop.token();
             async_engine::launch(async move {
+                let mut window =
+                    maintenance_window::MaintenanceWindow::new(Instant::now(), SystemTime::now());
                 loop {
+                    if !window.ready(Instant::now(), SystemTime::now()) {
+                        if async_engine::cancellable(
+                            &stop,
+                            async_engine::sleep(maintenance_window::TICK),
+                        )
+                        .await
+                        .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                     let state_dir = state_dir.clone();
                     let (done, finished) = async_engine::oneshot_channel::<()>();
                     let pass = move || {
@@ -479,15 +494,7 @@ impl Service {
                     } else if async_engine::cancellable(&stop, finished).await.is_err() {
                         break;
                     }
-                    if async_engine::cancellable(
-                        &stop,
-                        async_engine::sleep(unmanaged::MAINTENANCE_INTERVAL),
-                    )
-                    .await
-                    .is_err()
-                    {
-                        break;
-                    }
+                    window.finished(Instant::now(), SystemTime::now());
                 }
             })
         });

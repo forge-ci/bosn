@@ -129,6 +129,10 @@ fn idle_keepalive(ownership: &RegisteredOwnership, entry: &ContainerDetail, gate
     !proof.protected
         && proof
             .labels
+            .get(bosn_core::LABEL_WORKSPACE)
+            .is_none_or(|workspace| super::workspaces::checkout_safe(workspace))
+        && proof
+            .labels
             .get(bosn_core::LABEL_RETENTION)
             .map(String::as_str)
             != Some("pinned")

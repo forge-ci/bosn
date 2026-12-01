@@ -225,6 +225,9 @@ pub enum HoldReason {
     /// `Retention::Pinned`: an explicit promise no age gate overrides.
     #[strum(serialize = "pinned")]
     Pinned,
+    /// The Git checkout has local work or could not be proven fully pushed.
+    #[strum(serialize = "unfinished-workspace")]
+    UnfinishedWorkspace,
     /// Still within its age gate.
     #[strum(serialize = "within-ttl")]
     WithinTtl,
@@ -252,9 +255,10 @@ impl HoldReason {
     }
 
     /// Every reason, in report order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::InUse,
         Self::Pinned,
+        Self::UnfinishedWorkspace,
         Self::WithinTtl,
         Self::AgeUnknown,
         Self::ForeignRegistry,
@@ -385,15 +389,19 @@ pub struct RetentionPlan {
     pub held: Vec<RetentionVerdict>,
     /// Bytes the capped candidates would reclaim.
     pub bytes: i128,
+    /// Measured bytes excluded by this pass's caps but eligible for later passes.
+    pub deferred_bytes: i128,
     /// Reclaimable objects left over because a cap was reached.
     pub deferred: usize,
 }
 
 impl RetentionPlan {
-    /// Advisory only; never changes candidates or their eviction order (#777).
+    /// Whether even all eligible removals combined would leave the disk under pressure.
     #[must_use]
     pub fn compaction_advisory(&self, disk: Option<DiskSpace>) -> bool {
-        disk.is_some_and(|space| space.deficit_bytes() > self.bytes.max(0))
+        disk.is_some_and(|space| {
+            space.deficit_bytes() > self.bytes.saturating_add(self.deferred_bytes).max(0)
+        })
     }
 
     /// How many observed objects each reason held (#545). An object nothing reclaimed is never
@@ -447,7 +455,18 @@ pub fn plan_managed_with(
 ) -> RetentionPlan {
     let mut classified: Vec<RetentionVerdict> = artifacts
         .iter()
-        .map(|artifact| classify_managed(artifact, our_registry, policy))
+        .map(|artifact| {
+            let mut verdict = classify_managed(artifact, our_registry, policy);
+            if matches!(verdict.hold, None | Some(HoldReason::WithinTtl))
+                && artifact
+                    .labels
+                    .get(crate::LABEL_WORKSPACE)
+                    .is_some_and(|workspace| facts.unfinished_workspace(workspace))
+            {
+                verdict.hold = Some(HoldReason::UnfinishedWorkspace);
+            }
+            verdict
+        })
         .collect();
 
     let mut plan = RetentionPlan::default();
@@ -548,10 +567,12 @@ fn apply_budget(plan: &mut RetentionPlan, policy: RetentionPolicy) {
     let mut bytes = 0_i128;
     let mut kept: Vec<RetentionVerdict> = Vec::with_capacity(plan.candidates.len());
     let mut deferred = 0_usize;
+    let mut deferred_bytes = 0_i128;
 
     for verdict in plan.candidates.drain(..) {
         if kept.len() >= MAX_MANAGED_REMOVALS {
             deferred += 1;
+            deferred_bytes = deferred_bytes.saturating_add(verdict.bytes.unwrap_or(0));
             continue;
         }
         if let Some(ceiling) = policy.max_bytes {
@@ -562,6 +583,7 @@ fn apply_budget(plan: &mut RetentionPlan, policy: RetentionPolicy) {
             };
             if bytes.saturating_add(size) > ceiling {
                 deferred += 1;
+                deferred_bytes = deferred_bytes.saturating_add(size);
                 continue;
             }
             bytes = bytes.saturating_add(size);
@@ -575,6 +597,7 @@ fn apply_budget(plan: &mut RetentionPlan, policy: RetentionPolicy) {
     plan.candidates = kept;
     plan.bytes = bytes;
     plan.deferred = deferred;
+    plan.deferred_bytes = deferred_bytes;
 }
 
 /// Containers before volumes before images.
