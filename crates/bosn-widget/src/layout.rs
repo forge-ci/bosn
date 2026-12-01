@@ -33,8 +33,9 @@ pub enum Step {
     Show(Window),
     Hide(Window),
     Focus(Window),
-    /// Point the existing full view at a daemon path.
+    /// Point an existing view at a daemon path with a fresh grant.
     Navigate {
+        window: Window,
         path: String,
     },
     /// Hand an allowlisted URL to the OS opener.
@@ -52,18 +53,19 @@ impl Step {
         match self {
             Self::Open { window, .. } => Some(*window),
             Self::Show(window) | Self::Hide(window) | Self::Focus(window) => Some(*window),
-            Self::Navigate { .. } => Some(Window::Full),
+            Self::Navigate { window, .. } => Some(*window),
             Self::External { .. } | Self::Quit => None,
         }
     }
 }
 
 /// The presence of each window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
     bubble: Presence,
     panel: Presence,
     full: Presence,
+    full_path: Option<String>,
 }
 
 impl Layout {
@@ -88,6 +90,9 @@ impl Layout {
     /// that needs it opens a new one.
     pub fn lost(&mut self, window: Window) {
         *self.slot(window) = Presence::Absent;
+        if window == Window::Full {
+            self.full_path = None;
+        }
     }
 
     /// Only an explicit Show creates the bubble; activity never does.
@@ -104,6 +109,24 @@ impl Layout {
         } else {
             Vec::new()
         }
+    }
+
+    /// Reauthenticate retained pages after the daemon has restarted.
+    pub fn reload_steps(&self) -> Vec<Step> {
+        [
+            (Window::Bubble, self.bubble, Window::Bubble.page()),
+            (Window::Panel, self.panel, Window::Panel.page()),
+            (Window::Full, self.full, self.full_path.as_deref()),
+        ]
+        .into_iter()
+        .filter(|(_, presence, _)| *presence != Presence::Absent)
+        .filter_map(|(window, _, path)| {
+            path.map(|path| Step::Navigate {
+                window,
+                path: path.into(),
+            })
+        })
+        .collect()
     }
 
     /// An explicit Show reveals details without toggling an already open panel.
@@ -136,7 +159,10 @@ impl Layout {
                     path,
                 }],
                 Presence::Shown | Presence::Hidden => vec![
-                    Step::Navigate { path },
+                    Step::Navigate {
+                        window: Window::Full,
+                        path,
+                    },
                     Step::Show(Window::Full),
                     Step::Focus(Window::Full),
                 ],
@@ -148,6 +174,17 @@ impl Layout {
 
     /// Remember a step that took effect.
     pub fn record(&mut self, step: &Step) {
+        if let Step::Open {
+            window: Window::Full,
+            path,
+        }
+        | Step::Navigate {
+            window: Window::Full,
+            path,
+        } = step
+        {
+            self.full_path = Some(path.clone());
+        }
         match step {
             Step::Open { window, .. } | Step::Show(window) => *self.slot(*window) = Presence::Shown,
             Step::Hide(window) => *self.slot(*window) = Presence::Hidden,
@@ -280,6 +317,40 @@ mod tests {
     }
 
     #[test]
+    fn restart_refreshes_each_retained_window_and_leaves_closed_windows_gone() {
+        let mut layout = Layout::default();
+        apply(&mut layout, WidgetCommand::Toggle);
+        apply(&mut layout, WidgetCommand::Toggle);
+        for path in ["/ci", "/ci/runs/42"] {
+            apply(&mut layout, WidgetCommand::Open { path: path.into() });
+        }
+        let before = layout.clone();
+        let reload = layout.reload_steps();
+        assert_eq!(
+            reload,
+            [
+                Step::Navigate {
+                    window: Window::Panel,
+                    path: Window::Panel.page().unwrap().into()
+                },
+                Step::Navigate {
+                    window: Window::Full,
+                    path: "/ci/runs/42".into()
+                },
+            ]
+        );
+        for step in &reload {
+            layout.record(step);
+        }
+        assert_eq!(layout, before);
+
+        layout.lost(Window::Full);
+        assert_eq!(layout.reload_steps().len(), 1);
+        layout.lost(Window::Panel);
+        assert!(layout.reload_steps().is_empty());
+    }
+
+    #[test]
     fn repeated_opens_reuse_one_full_view() {
         let mut layout = Layout::default();
         let first = apply(
@@ -300,7 +371,10 @@ mod tests {
             assert_eq!(
                 apply(&mut layout, WidgetCommand::Open { path: path.clone() }),
                 vec![
-                    Step::Navigate { path },
+                    Step::Navigate {
+                        window: Window::Full,
+                        path
+                    },
                     Step::Show(Window::Full),
                     Step::Focus(Window::Full),
                 ]
@@ -328,7 +402,7 @@ mod tests {
         assert_eq!(layout, Layout::default());
         apply(&mut layout, WidgetCommand::Show);
         apply(&mut layout, WidgetCommand::Toggle);
-        let open = layout;
+        let open = layout.clone();
         assert_eq!(apply(&mut layout, WidgetCommand::Quit), vec![Step::Quit]);
         assert_eq!(layout, open, "the exit closes the windows, not a step");
         assert_eq!(Step::Quit.window(), None);

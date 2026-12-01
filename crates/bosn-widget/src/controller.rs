@@ -7,7 +7,10 @@ use std::{path::Path, time::Duration};
 
 use bosn_service::{
     Client,
-    ci::{CiRequest, WidgetReply, widget::WidgetCommand},
+    ci::{
+        CiRequest, WidgetReply,
+        widget::{WidgetCommand, WidgetPresence},
+    },
 };
 use kernal_api::{
     async_engine,
@@ -123,8 +126,8 @@ impl Windows {
     }
 
     /// Carry out one daemon command: plan it, run each step, and stop at the
-    /// first failure (that window is forgotten and reopens next time). A
-    /// quit step is the caller's to carry out: it ends the loop.
+    /// first failure. A refused navigation leaves the current window usable.
+    /// A quit step ends the loop in the caller.
     async fn apply(
         &mut self,
         command: WidgetCommand,
@@ -164,7 +167,9 @@ impl Windows {
             if self.execute(&step, views, client).await {
                 self.layout.record(&step);
             } else {
-                if let Some(window) = step.window() {
+                if !matches!(step, Step::Navigate { .. })
+                    && let Some(window) = step.window()
+                {
                     self.forget(window);
                 }
                 return Flow::Continue;
@@ -188,6 +193,13 @@ impl Windows {
             } else if let Some(window) = step.window() {
                 self.forget(window);
             }
+        }
+    }
+
+    async fn reload(&mut self, views: &ExternalWebviewClient, client: &Client) {
+        self.forget_closed().await;
+        for step in self.layout.reload_steps() {
+            self.execute(&step, views, client).await;
         }
     }
 
@@ -239,10 +251,15 @@ impl Windows {
                 Some(handle) => handle.focus().await.is_ok(),
                 None => false,
             },
-            Step::Navigate { path } => match (&self.full, grant(client, path).await) {
-                (Some(full), Some(grant)) => full.navigate(&grant).await.is_ok(),
-                _ => false,
-            },
+            Step::Navigate { window, path } => {
+                let Some(grant) = grant(client, path).await else {
+                    return false;
+                };
+                match self.slot(*window) {
+                    Some(handle) => handle.navigate(&grant).await.is_ok(),
+                    None => false,
+                }
+            }
             Step::External { url } => {
                 crate::notify::open_external(url);
                 true
@@ -316,13 +333,7 @@ async fn connect_daemon(
         }
     };
     let hello = loop {
-        let request = CiRequest::WidgetHello {
-            pid,
-            session: session.into(),
-            explicit,
-            release: Some(env!("BOSN_WIDGET_VERSION").into()),
-        };
-        match widget(&client, request).await {
+        match hello(&client, pid, session, explicit).await {
             Ok(reply) => break reply,
             // The daemon may be restarting: keep trying, never give up.
             Err(_) => async_engine::sleep(POLL).await,
@@ -330,6 +341,43 @@ async fn connect_daemon(
     };
     hello.allowed.then_some(client)
 }
+
+async fn hello(
+    client: &Client,
+    pid: u32,
+    session: &str,
+    explicit: bool,
+) -> Result<WidgetReply, bosn_service::Error> {
+    widget(
+        client,
+        CiRequest::WidgetHello {
+            pid,
+            session: session.into(),
+            explicit,
+            release: Some(env!("BOSN_WIDGET_VERSION").into()),
+        },
+    )
+    .await
+}
+
+async fn poll_widget(
+    client: &Client,
+    pid: u32,
+    session: &str,
+) -> Result<(WidgetReply, bool), bosn_service::Error> {
+    let reply = widget(client, CiRequest::WidgetPoll { pid }).await?;
+    // A fresh daemon can answer the poll successfully without knowing this
+    // widget. Deliver any commands first, including a targeted replacement quit.
+    if reply.presence == WidgetPresence::Connected || !reply.commands.is_empty() {
+        return Ok((reply, false));
+    }
+    let reply = hello(client, pid, session, false).await?;
+    let reconnected = reply.allowed;
+    Ok((reply, reconnected))
+}
+
+#[cfg(test)]
+mod tests;
 
 pub async fn run(views: ExternalWebviewClient, state_dir: std::path::PathBuf, explicit: bool) {
     let session = session_id();
@@ -368,29 +416,24 @@ pub async fn run(views: ExternalWebviewClient, state_dir: std::path::PathBuf, ex
             quit(&client, &views, &session).await;
             return;
         }
-        match widget(&client, CiRequest::WidgetPoll { pid }).await {
-            Ok(reply) => {
-                for command in reply.commands {
-                    let flow = if command == WidgetCommand::Show {
-                        windows.reveal(online, &views, &client).await
-                    } else {
-                        windows.apply(command, &views, &client).await
-                    };
-                    if flow == Flow::Quit {
-                        quit(&client, &views, &session).await;
-                        return;
-                    }
-                }
+        if let Ok((reply, reconnected)) = poll_widget(&client, pid, &session).await {
+            if !reply.allowed {
+                let _ = views.request_exit();
+                return;
             }
-            // A daemon restart: re-register once it answers again.
-            Err(_) => {
-                let request = CiRequest::WidgetHello {
-                    pid,
-                    session: session.clone(),
-                    explicit: true,
-                    release: Some(env!("BOSN_WIDGET_VERSION").into()),
+            if reconnected {
+                windows.reload(&views, &client).await;
+            }
+            for command in reply.commands {
+                let flow = if command == WidgetCommand::Show {
+                    windows.reveal(online, &views, &client).await
+                } else {
+                    windows.apply(command, &views, &client).await
                 };
-                let _ = widget(&client, request).await;
+                if flow == Flow::Quit {
+                    quit(&client, &views, &session).await;
+                    return;
+                }
             }
         }
         notifier.check(&client).await;
