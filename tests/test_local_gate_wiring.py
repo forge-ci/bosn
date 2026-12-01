@@ -4,6 +4,7 @@ waits for the verify job."""
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 import tomllib
@@ -20,7 +21,7 @@ LINT_WORDS = (
     "cargo fmt",
     "dylint",
     "ruff",
-    "pyright",
+    "basedpyright",
     "soldr lint",
     "./lint",
     "ci/lint.py",
@@ -30,13 +31,18 @@ LINT_WORDS = (
 def test_lint_never_runs_under_bosn() -> None:
     """Lint never runs under bosn; soldr lint only.
 
-    The host soldr lanes `lint` and `lint-widget` are the only gate lanes and
-    never touch bosn. No bosn task lints.
+    The host lint and compile lanes use soldr. No bosn task lints.
     """
-    assert set(GATE["lanes"]) == {"lint", "lint-widget"}
     for name, lane in GATE["lanes"].items():
-        assert lane["run"][:4] == ["soldr", "lint", "rust", "--check"], name
-        assert "bosn" not in lane["tools"] and "bosn" not in lane["run"], name
+        command = lane["run"]
+        tool, action = command[1:3]
+        if tool == "lint":
+            assert action == "rust" and "--check" in command, name
+        else:
+            assert tool == "cargo" and action in ("check", "test"), name
+            if action == "test":
+                assert "--no-run" in command, name
+        assert "bosn" not in lane["tools"] and command[0] == "soldr", name
     assert GATE["run"] == GATE["lanes"]["lint"]["run"]
     bosn = tomllib.loads((ROOT / "bosn.toml").read_text(encoding="utf-8"))
     for name, task in bosn["task"].items():
@@ -44,7 +50,7 @@ def test_lint_never_runs_under_bosn() -> None:
         assert not any(word in task["cmd"] for word in LINT_WORDS), name
 
 
-def test_the_push_attests_lint_only() -> None:
+def test_the_push_attests_validation_without_test_execution() -> None:
     """GATE-019: no test gate, no test lane, no replay; CI runs the tests."""
     assert "replay" not in GATE
     definition = yaml.safe_load((ROOT / "ci-attestations.yml").read_text(encoding="utf-8"))
@@ -62,8 +68,8 @@ def test_the_remote_lint_job_runs_the_host_lint_lanes() -> None:
     the root `soldr lint` extras carry the Python guards."""
     lint = WORKFLOW["jobs"]["lint"]
     commands = " ".join(" ".join(step.get("run", "").split()) for step in lint["steps"])
-    for name in ("lint", "lint-widget"):
-        assert " ".join(GATE["lanes"][name]["run"]) in commands, name
+    for name, lane in GATE["lanes"].items():
+        assert shlex.join(lane["run"]) in commands, name
     root = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
     extra = [" ".join(cmd) for cmd in root["workspace"]["metadata"]["soldr"]["lint"]["extra"]]
     assert any("ci/lint.py --no-soldr" in cmd for cmd in extra)
@@ -74,9 +80,7 @@ def test_the_remote_lint_job_runs_the_host_lint_lanes() -> None:
     assert "./test" in linux
     definition = yaml.safe_load((ROOT / "ci-attestations.yml").read_text(encoding="utf-8"))
     assert set(definition["jobs"]["ci.yml:lint"]) == {
-        path
-        for path, gate in definition["gates"].items()
-        if gate["lane"] in ("lint", "lint-widget")
+        path for path, gate in definition["gates"].items() if gate["lane"] in GATE["lanes"]
     }
 
 

@@ -215,18 +215,13 @@ living implementation spec.
 
 The `rust` job compiles the workspace once per edit. Restructure it; never drop a check.
 
-- **The push attests lint only (GATE-019, decided 2026-11-28).** `./push` execs
-  `prooft --push`; its one lane (`ci/push_gate.py`) runs `ci-lint local-gate run` over the
-  host lint lanes. The `rust` job (self-hosted pool for same-repository PRs) and the
-  `linux` job run every test in CI on every PR; neither is attested or skipped.
-- **Lint never runs under bosn; `soldr lint` only.** No CI test job holds a lint step
-  (GATE-016): rustfmt, Clippy, ruff, pyright and the repository guards run in the
-  remote `lint` job. Its two commands are the gate's host soldr lanes, which attest it:
-  `lint` (`soldr lint rust --check --locked` with the test build's features, plus the
-  Cargo.toml `extra` commands) and `lint-widget` (the same over
-  `crates/bosn-widget/Cargo.toml`). `python ci/local_gate.py --lane lint` runs both.
-  bosn.toml declares no lint task. The `Test Rust workspace` step compiles the tests
-  without the Clippy wrapper.
+- **The push attests host lint and compile-only checks.** `./push` uses prooft to
+  run the lanes in `local-gate.toml`. CI executes the workspace, widget and Python
+  suites. Full-tier CI produces and verifies wheel and widget release artifacts.
+- **Lint runs through `soldr lint` on the host.** Workspace and widget lint run
+  rustfmt and Clippy. The workspace lane also runs Ruff, basedpyright and the
+  repository guards through the Cargo.toml extras. The hosted `lint` job mirrors
+  those lanes and the compile-only lanes when it has no trusted attestation.
 - **One integration-test binary per crate.** bosn-core, bosn-registry and bosn-service set
   `autotests = false` and declare `tests/integration.rs`, whose modules are the former
   `tests/<name>.rs` files: an edit relinks one binary per crate, not one per file. Add a

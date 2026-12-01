@@ -30,7 +30,7 @@ too_many_lines = "warn"
 # `soldr lint` (soldr#3958) is bosn's one lint front door, on the host: lint
 # never runs under bosn. It is the local gate's host `lint` lane and the
 # remote `lint` job's command. The extras run the rest of that job: the
-# kernal-api boundary, ruff, pyright and the repository guards (ci/lint.py
+# kernal-api boundary, ruff, basedpyright and the repository guards (ci/lint.py
 # --no-soldr). The shared local-gate policy (`ci-lint local-gate lint`) is
 # not an extra: `ci-lint local-gate run` already checks it with its own exit
 # semantics, and as a lane step it failed on findings main already has.
