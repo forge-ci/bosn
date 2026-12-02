@@ -10,6 +10,7 @@ exclude = ["crates/bosn-widget"]
 # inherit it. The internal crates are never published and keep their own.
 [workspace.package]
 version = "0.1.33"
+repository = "https://github.com/forge-ci/bosn"
 
 # REL-009 (bosn#906): released binaries must be symbolizable. Keep line
 # tables (function, file and line for a backtrace) and never strip at build
