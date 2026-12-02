@@ -175,6 +175,10 @@ pub fn run(mut arguments: impl Iterator<Item = OsString>) {
         eprintln!("bosn widget: {}", bosn_service::daemon_switch::DISABLED);
         return;
     }
+    if autostart && !graphical_session() {
+        eprintln!("bosn widget: no graphical session");
+        return;
+    }
     let binary = match widget_binary() {
         Some(binary) => binary,
         None if autostart => artifact::install().unwrap_or_else(|error| fail(&error.to_string())),
