@@ -352,6 +352,7 @@ pub struct DockerEngine {
     prefix: Vec<OsString>,
     current_dir: Option<PathBuf>,
     env: Vec<(OsString, OsString)>,
+    uses_default_endpoint: bool,
 }
 /// Environment values may be secrets (#308): Debug shows only their names.
 impl std::fmt::Debug for DockerEngine {
@@ -371,6 +372,14 @@ impl std::fmt::Debug for DockerEngine {
 impl DockerEngine {
     #[must_use]
     pub fn docker() -> Self {
+        let mut engine = Self::from_parts("docker", std::iter::empty::<OsString>());
+        engine.uses_default_endpoint = true;
+        engine
+    }
+    /// A Docker CLI transport that bypasses any active self-heal `DOCKER_HOST`
+    /// override so host bridge health checks always observe the original host daemon.
+    #[must_use]
+    pub fn docker_without_override() -> Self {
         Self::from_parts("docker", std::iter::empty::<OsString>())
     }
     /// A test seam: an engine that runs `binary` with `prefix` instead of
@@ -395,6 +404,7 @@ impl DockerEngine {
             prefix: prefix.into_iter().map(Into::into).collect(),
             current_dir: None,
             env: Vec::new(),
+            uses_default_endpoint: false,
         }
     }
     fn spec(&self) -> SpawnSpec {
@@ -409,6 +419,13 @@ impl DockerEngine {
         );
         let spec = if let Some(path) = &self.current_dir {
             spec.current_dir(path)
+        } else {
+            spec
+        };
+        let spec = if let Some(host) =
+            bridge_health::effective_docker_host_override(&self.env, self.uses_default_endpoint)
+        {
+            spec.env("DOCKER_HOST", host)
         } else {
             spec
         };
@@ -731,7 +748,10 @@ impl DockerEngine {
         let mut next = self.clone();
         next.prefix.extend(args.into_iter().map(Into::into));
         if next.binary.as_os_str() == "docker" {
-            cpu_priority::place(&mut next.prefix, placement);
+            let (env, default) = (&next.env, next.uses_default_endpoint);
+            cpu_priority::place(&mut next.prefix, || {
+                bridge_health::effective_placement(env, default)
+            });
         }
         next
     }
@@ -963,6 +983,8 @@ fn map_bounded(error: BoundedProcessError) -> CommandError {
     }
 }
 
+mod bridge_health;
+pub use bridge_health::*;
 mod cpu_priority;
 pub use cpu_priority::{
     BOSN_SLICE, CpuMax, LOW_CPU_PRIORITY_ARG, Placement, SliceCpu, placement, slice_cpu,

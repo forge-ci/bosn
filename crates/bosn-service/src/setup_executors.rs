@@ -6,13 +6,23 @@ use super::*;
 pub struct DockerSetupPrepareExecutor {
     pub(crate) state_dir: PathBuf,
     pub(crate) engine: DockerEngine,
+    pub(crate) self_heal: Arc<docker_self_heal::DockerSelfHeal>,
 }
 impl DockerSetupPrepareExecutor {
     pub(crate) fn new(state_dir: PathBuf) -> Self {
+        let self_heal = docker_self_heal::DockerSelfHeal::new(state_dir.clone());
         Self {
             state_dir,
             engine: DockerEngine::docker(),
+            self_heal,
         }
+    }
+    pub(crate) fn with_self_heal(
+        mut self,
+        self_heal: Arc<docker_self_heal::DockerSelfHeal>,
+    ) -> Self {
+        self.self_heal = self_heal;
+        self
     }
 }
 impl SetupPrepareExecutor for DockerSetupPrepareExecutor {
@@ -40,31 +50,43 @@ impl SetupPrepareExecutor for DockerSetupPrepareExecutor {
             .map_err(|_| "setup preparation cancelled".to_owned())?
             .map_err(|_| "setup planning exceeded its deadline".to_owned())?
             .map_err(|error| error.to_string())?;
-            let remaining = deadline.remaining();
-            if remaining.is_zero() {
-                return Err("setup preparation exceeded its deadline".into());
-            }
-            let (events, mut receiver) = async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
-            let forwarded_logs = logs.clone();
-            let forwarder = async_engine::launch(async move {
-                while let Some(event) = receiver.recv().await {
-                    forward_engine_event(&forwarded_logs, event).await?;
-                }
-                Ok::<(), String>(())
-            });
-            let result = prepare_setup_image(
-                &self.engine,
-                &plan,
-                RunOptions::streaming(remaining, request.output_limit),
-                cancellation,
-                &events,
-            )
-            .await;
-            drop(events);
-            forwarder
-                .await
-                .map_err(|_| "setup log forwarder stopped".to_owned())??;
-            let prepared = result.map_err(|error| error.to_string())?;
+            let prepared = self
+                .self_heal
+                .run_with_retry(logs, |watcher| {
+                    let plan = &plan;
+                    let deadline = &deadline;
+                    let output_limit = request.output_limit;
+                    async move {
+                        let remaining = deadline.remaining();
+                        if remaining.is_zero() {
+                            return Err("setup preparation exceeded its deadline".into());
+                        }
+                        let (events, mut receiver) =
+                            async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
+                        let forwarded_logs = logs.clone();
+                        let forwarder = async_engine::launch(async move {
+                            while let Some(event) = receiver.recv().await {
+                                watcher.observe(&event);
+                                forward_engine_event(&forwarded_logs, event).await?;
+                            }
+                            Ok::<(), String>(())
+                        });
+                        let result = prepare_setup_image(
+                            &self.engine,
+                            plan,
+                            RunOptions::streaming(remaining, output_limit),
+                            cancellation,
+                            &events,
+                        )
+                        .await;
+                        drop(events);
+                        forwarder
+                            .await
+                            .map_err(|_| "setup log forwarder stopped".to_owned())??;
+                        result.map_err(|error| error.to_string())
+                    }
+                })
+                .await?;
             Ok(format!(
                 "prepared {} as {}",
                 prepared.reference, prepared.observed_identity
@@ -79,13 +101,23 @@ impl SetupPrepareExecutor for DockerSetupPrepareExecutor {
 pub struct DockerSetupEnsureExecutor {
     pub(crate) state_dir: PathBuf,
     pub(crate) engine: DockerEngine,
+    pub(crate) self_heal: Arc<docker_self_heal::DockerSelfHeal>,
 }
 impl DockerSetupEnsureExecutor {
     pub(crate) fn new(state_dir: PathBuf) -> Self {
+        let self_heal = docker_self_heal::DockerSelfHeal::new(state_dir.clone());
         Self {
             state_dir,
             engine: DockerEngine::docker(),
+            self_heal,
         }
+    }
+    pub(crate) fn with_self_heal(
+        mut self,
+        self_heal: Arc<docker_self_heal::DockerSelfHeal>,
+    ) -> Self {
+        self.self_heal = self_heal;
+        self
     }
 }
 impl SetupEnsureExecutor for DockerSetupEnsureExecutor {
@@ -122,29 +154,45 @@ impl SetupEnsureExecutor for DockerSetupEnsureExecutor {
             .map_err(|_| "setup ensure cancelled".to_owned())?
             .map_err(|_| "setup ensure planning exceeded its deadline".to_owned())?
             .map_err(|error| error.to_string())?;
-            let (events, mut receiver) = async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
-            let forwarded_logs = logs.clone();
-            let forwarder = async_engine::launch(async move {
-                while let Some(event) = receiver.recv().await {
-                    forward_engine_event(&forwarded_logs, event).await?;
-                }
-                Ok::<(), String>(())
-            });
-            let pipeline = SetupEnsurePipeline {
-                plan: &plan,
-                workspace: request.workspace,
-                deadline: &deadline,
-                prepare_output,
-                ensure_output,
-            };
-            let result =
-                execute_setup_ensure_pipeline(&self.engine, &pipeline, cancellation, &events, logs)
-                    .await;
-            drop(events);
-            forwarder
-                .await
-                .map_err(|_| "setup log forwarder stopped".to_owned())??;
-            let result = result?;
+            let result = self
+                .self_heal
+                .run_with_retry(logs, |watcher| {
+                    let workspace = request.workspace.clone();
+                    let plan = &plan;
+                    async move {
+                        let (events, mut receiver) =
+                            async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
+                        let forwarded_logs = logs.clone();
+                        let forwarder = async_engine::launch(async move {
+                            while let Some(event) = receiver.recv().await {
+                                watcher.observe(&event);
+                                forward_engine_event(&forwarded_logs, event).await?;
+                            }
+                            Ok::<(), String>(())
+                        });
+                        let pipeline = SetupEnsurePipeline {
+                            plan,
+                            workspace,
+                            deadline: &deadline,
+                            prepare_output,
+                            ensure_output,
+                        };
+                        let result = execute_setup_ensure_pipeline(
+                            &self.engine,
+                            &pipeline,
+                            cancellation,
+                            &events,
+                            logs,
+                        )
+                        .await;
+                        drop(events);
+                        forwarder
+                            .await
+                            .map_err(|_| "setup log forwarder stopped".to_owned())??;
+                        result
+                    }
+                })
+                .await?;
             let prepared = result.prepared;
             let ensured = result.ensured;
             // This is redundant with `ensure_setup_app`'s validation, but it

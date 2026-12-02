@@ -465,6 +465,7 @@ pub(crate) fn print_daemon_status(
     let mismatch = identity.and_then(|identity| {
         bosn_service::daemon_version_mismatch(state_dir, client_version, identity)
     });
+    let docker_self_heal = bosn_service::docker_self_heal::read_diagnostic(state_dir, false);
     if json {
         println!(
             "{}",
@@ -487,6 +488,7 @@ pub(crate) fn print_daemon_status(
                     .and(identity.map(|identity| identity.protocol_window().0)),
                 "client_protocol": bosn_service::DAEMON_PROTOCOL,
                 "version_mismatch": mismatch,
+                "docker_self_heal": docker_self_heal,
             })
         );
     } else {
@@ -519,6 +521,20 @@ pub(crate) fn print_daemon_status(
             "reconciliation_required: {}",
             status.reconciliation_required
         );
+        if let Some(bosn_service::docker_self_heal::SelfHealDiagnostic::Active {
+            mode,
+            broken_bridge,
+            docker_host,
+            pid,
+            remediation,
+        }) = docker_self_heal
+        {
+            println!(
+                "docker_self_heal: active ({mode}; host bridge '{broken_bridge}' missing, pid {pid})"
+            );
+            println!("docker_self_heal_host: {docker_host}");
+            println!("docker_self_heal_remediation: {remediation}");
+        }
         if let Some(mismatch) = mismatch {
             bosn_service::daemon_log!("bosn daemon status: {mismatch}");
         }

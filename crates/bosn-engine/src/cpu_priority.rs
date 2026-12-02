@@ -33,9 +33,6 @@ const DEFAULT_CPU_WEIGHT: u64 = 100;
 /// How long one probe command may run. A hung engine or systemd is `WeightOnly`.
 const PROBE_DEADLINE: Duration = Duration::from_secs(5);
 
-/// Local engine sockets. A remote or rootless engine never joins a host slice.
-const LOCAL_HOSTS: [&str; 2] = ["unix:///var/run/docker.sock", "unix:///run/docker.sock"];
-
 /// What the host probe found, decided once per process.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Placement {
@@ -49,7 +46,7 @@ impl Placement {
     /// Decide from the probe's observations. Pure, so every branch is testable.
     #[must_use]
     pub fn decide(docker_host: Option<&str>, cgroup_driver: &str, slice_weight: &str) -> Self {
-        let local = docker_host.is_none_or(|host| LOCAL_HOSTS.contains(&host));
+        let local = crate::bridge_health::is_local_root_docker_host(docker_host);
         let low = slice_weight
             .trim()
             .parse::<u64>()

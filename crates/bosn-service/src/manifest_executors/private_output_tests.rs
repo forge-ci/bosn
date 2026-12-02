@@ -23,7 +23,7 @@ fn private_setup_output_is_recorded_and_refreshes_activity_without_public_lines(
             .await
             .unwrap();
         drop(sender);
-        drain_private_setup_output(receiver, &logs, SecretMasker::new(["SECRET-CANARY"]))
+        drain_private_setup_output(receiver, &logs, SecretMasker::new(["SECRET-CANARY"]), None)
             .await
             .unwrap();
         assert!(activity.lock().unwrap().is_some());
