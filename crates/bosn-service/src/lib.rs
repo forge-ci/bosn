@@ -75,6 +75,7 @@ mod diagnostics_validate;
 mod dispatch;
 pub mod docker_api;
 pub mod docker_proxy;
+pub mod docker_self_heal;
 mod executors;
 mod gc_apply;
 pub mod github_bootstrap;

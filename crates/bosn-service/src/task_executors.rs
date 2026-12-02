@@ -9,17 +9,116 @@ use super::*;
 pub struct DockerSetupTaskExecutor {
     pub(crate) state_dir: PathBuf,
     pub(crate) engine: DockerEngine,
+    pub(crate) self_heal: Arc<docker_self_heal::DockerSelfHeal>,
 }
 impl DockerSetupTaskExecutor {
     pub(crate) fn new(state_dir: PathBuf) -> Self {
+        let self_heal = docker_self_heal::DockerSelfHeal::new(state_dir.clone());
         Self {
             state_dir,
             engine: DockerEngine::docker(),
+            self_heal,
         }
     }
+    pub(crate) fn with_self_heal(
+        mut self,
+        self_heal: Arc<docker_self_heal::DockerSelfHeal>,
+    ) -> Self {
+        self.self_heal = self_heal;
+        self
+    }
 }
+
+struct SetupTaskRun<'a> {
+    engine: &'a DockerEngine,
+    plan: &'a SetupPlan,
+    workspace: &'a Path,
+    task_name: &'a str,
+    deadline: &'a async_engine::Deadline,
+    prepare_output: usize,
+    task_output: usize,
+}
+
+async fn run_setup_task_once(
+    run: &SetupTaskRun<'_>,
+    cancellation: &async_engine::CancellationToken,
+    logs: &crate::raw_run_log::JobLogSink,
+    watcher: docker_self_heal::BridgeErrorWatcher,
+) -> Result<String, String> {
+    let remaining = run.deadline.remaining();
+    if remaining.is_zero() {
+        return Err("setup task exceeded its deadline".into());
+    }
+    let (events, mut receiver) = async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
+    let forwarded_logs = logs.clone();
+    let forwarder = async_engine::launch(async move {
+        while let Some(event) = receiver.recv().await {
+            watcher.observe(&event);
+            forward_engine_event(&forwarded_logs, event).await?;
+        }
+        Ok::<(), String>(())
+    });
+    logs.send("[setup] preparing application image".into())
+        .await
+        .map_err(|_| "setup log consumer closed".to_owned())?;
+    let prepared = prepare_setup_image(
+        run.engine,
+        run.plan,
+        RunOptions::streaming(remaining, run.prepare_output),
+        cancellation,
+        &events,
+    )
+    .await;
+    let prepared = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            drop(events);
+            forwarder
+                .await
+                .map_err(|_| "setup log forwarder stopped".to_owned())??;
+            return Err(error.to_string());
+        }
+    };
+    let remaining = run.deadline.remaining();
+    if cancellation.is_cancelled() || remaining.is_zero() {
+        drop(events);
+        forwarder
+            .await
+            .map_err(|_| "setup log forwarder stopped".to_owned())??;
+        return Err(if cancellation.is_cancelled() {
+            "setup task cancelled".into()
+        } else {
+            "setup task exceeded its deadline".into()
+        });
+    }
+    logs.send(format!("[setup] running declared task {}", run.task_name))
+        .await
+        .map_err(|_| "setup log consumer closed".to_owned())?;
+    let result = execute_setup_task(
+        run.engine,
+        SetupTaskRequest {
+            plan: run.plan,
+            workspace_root: run.workspace.to_path_buf(),
+            task_name: run.task_name.to_owned(),
+            prepared_image: &prepared,
+            options: RunOptions::streaming(remaining, run.task_output),
+            cancellation,
+            events: &events,
+        },
+    )
+    .await;
+    drop(events);
+    forwarder
+        .await
+        .map_err(|_| "setup log forwarder stopped".to_owned())??;
+    let result = result.map_err(|error| error.to_string())?;
+    Ok(format!(
+        "completed declared task {} with image {}",
+        result.task_name, result.image_identity
+    ))
+}
+
 impl SetupTaskExecutor for DockerSetupTaskExecutor {
-    #[expect(clippy::too_many_lines, reason = "baseline, ci.yml#229")]
     fn execute<'a>(
         &'a self,
         request: SetupTaskJobRequest,
@@ -58,84 +157,20 @@ impl SetupTaskExecutor for DockerSetupTaskExecutor {
             if cancellation.is_cancelled() {
                 return Err("setup task cancelled".into());
             }
-            let remaining = deadline.remaining();
-            if remaining.is_zero() {
-                return Err("setup task exceeded its deadline".into());
-            }
-
-            let (events, mut receiver) = async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
-            let forwarded_logs = logs.clone();
-            let forwarder = async_engine::launch(async move {
-                while let Some(event) = receiver.recv().await {
-                    forward_engine_event(&forwarded_logs, event).await?;
-                }
-                Ok::<(), String>(())
-            });
-
-            logs.send("[setup] preparing application image".into())
-                .await
-                .map_err(|_| "setup log consumer closed".to_owned())?;
-            let prepared = prepare_setup_image(
-                &self.engine,
-                &plan,
-                RunOptions::streaming(remaining, prepare_output),
-                cancellation,
-                &events,
-            )
-            .await;
-            let prepared = match prepared {
-                Ok(prepared) => prepared,
-                Err(error) => {
-                    drop(events);
-                    forwarder
-                        .await
-                        .map_err(|_| "setup log forwarder stopped".to_owned())??;
-                    return Err(error.to_string());
-                }
+            let run = SetupTaskRun {
+                engine: &self.engine,
+                plan: &plan,
+                workspace: &request.workspace,
+                task_name: &request.task_name,
+                deadline: &deadline,
+                prepare_output,
+                task_output,
             };
-            if cancellation.is_cancelled() {
-                drop(events);
-                forwarder
-                    .await
-                    .map_err(|_| "setup log forwarder stopped".to_owned())??;
-                return Err("setup task cancelled".into());
-            }
-            let remaining = deadline.remaining();
-            if remaining.is_zero() {
-                drop(events);
-                forwarder
-                    .await
-                    .map_err(|_| "setup log forwarder stopped".to_owned())??;
-                return Err("setup task exceeded its deadline".into());
-            }
-            logs.send(format!(
-                "[setup] running declared task {}",
-                request.task_name
-            ))
-            .await
-            .map_err(|_| "setup log consumer closed".to_owned())?;
-            let result = execute_setup_task(
-                &self.engine,
-                SetupTaskRequest {
-                    plan: &plan,
-                    workspace_root: request.workspace,
-                    task_name: request.task_name,
-                    prepared_image: &prepared,
-                    options: RunOptions::streaming(remaining, task_output),
-                    cancellation,
-                    events: &events,
-                },
-            )
-            .await;
-            drop(events);
-            forwarder
+            self.self_heal
+                .run_with_retry(logs, |watcher| {
+                    run_setup_task_once(&run, cancellation, logs, watcher)
+                })
                 .await
-                .map_err(|_| "setup log forwarder stopped".to_owned())??;
-            let result = result.map_err(|error| error.to_string())?;
-            Ok(format!(
-                "completed declared task {} with image {}",
-                result.task_name, result.image_identity
-            ))
         })
     }
 }

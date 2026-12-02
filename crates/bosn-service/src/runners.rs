@@ -163,7 +163,8 @@ pub struct Runners {
     proxy_dir: Option<PathBuf>,
     /// Where exclusive cache leases take their OS file locks.
     lock_dir: PathBuf,
-    api: Option<DockerApi>,
+    #[cfg(test)]
+    api_override: Option<Option<DockerApi>>,
     inner: Mutex<Inner>,
 }
 
@@ -182,14 +183,15 @@ impl Runners {
             ledger: state_dir.join(LEDGER_DIR).join(LEDGER_FILE),
             proxy_dir,
             lock_dir: cache_lock_dir(),
-            api: DockerApi::from_environment(),
+            #[cfg(test)]
+            api_override: None,
             inner: Mutex::default(),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_api(mut self, api: Option<DockerApi>) -> Self {
-        self.api = api;
+        self.api_override = Some(api);
         self
     }
 
@@ -208,8 +210,12 @@ impl Runners {
     pub fn proxy_dir(&self) -> Option<&Path> {
         self.proxy_dir.as_deref()
     }
-    pub fn api(&self) -> Option<&DockerApi> {
-        self.api.as_ref()
+    pub fn api(&self) -> Option<DockerApi> {
+        #[cfg(test)]
+        if let Some(overridden) = &self.api_override {
+            return overridden.clone();
+        }
+        DockerApi::from_environment()
     }
 
     /// The run label for a job of this daemon process.
@@ -428,7 +434,7 @@ impl Runners {
                 (name.clone(), Lease::Private(name))
             }
         };
-        if let Some(api) = &self.api
+        if let Some(api) = self.api()
             && !api.volume_exists(&name)?
         {
             let mut labels = vec![
@@ -479,7 +485,7 @@ impl Runners {
 
     /// Remove everything labelled with `run`.
     pub fn teardown(&self, run: &str) -> Teardown {
-        match &self.api {
+        match self.api() {
             Some(api) => api.teardown_run(run),
             None => Teardown::default(),
         }
@@ -492,7 +498,7 @@ impl Runners {
 
     /// Run labels carrying this daemon's label but naming no live run.
     pub fn stray_runs(&self) -> io::Result<BTreeSet<String>> {
-        let Some(api) = &self.api else {
+        let Some(api) = self.api() else {
             return Ok(BTreeSet::new());
         };
         let live: BTreeSet<String> = self

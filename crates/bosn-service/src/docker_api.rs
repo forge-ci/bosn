@@ -82,9 +82,13 @@ impl DockerApi {
         }
     }
 
-    /// The engine socket the `docker` CLI would use: `DOCKER_HOST` when it is
-    /// a `unix://` URL, else the first existing well-known path.
+    /// The engine socket the `docker` CLI would use: active self-heal override
+    /// first, then `DOCKER_HOST` when it is a `unix://` URL, else the first
+    /// existing well-known path.
     pub fn from_environment() -> Option<Self> {
+        if let Some(host) = bosn_engine::active_docker_host_override() {
+            return host.strip_prefix("unix://").map(Self::new);
+        }
         if let Ok(host) = std::env::var("DOCKER_HOST") {
             return host.strip_prefix("unix://").map(Self::new);
         }

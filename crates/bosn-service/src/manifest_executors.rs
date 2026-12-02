@@ -12,8 +12,12 @@ async fn drain_private_setup_output(
     mut receiver: async_engine::Receiver<EngineEvent>,
     logs: &crate::raw_run_log::JobLogSink,
     mut masker: SecretMasker,
+    watcher: Option<docker_self_heal::BridgeErrorWatcher>,
 ) -> Result<(), String> {
     while let Some(event) = receiver.recv().await {
+        if let Some(watcher) = &watcher {
+            watcher.observe(&event);
+        }
         logs.append(&mask_engine_event(&mut masker, event))?;
         logs.activity().await?;
     }
@@ -46,15 +50,75 @@ pub(crate) fn setup_container_resource_id(kind: &str, stack: &str, creation_name
 pub struct DockerManifestEnsureExecutor {
     pub(crate) state_dir: PathBuf,
     pub(crate) engine: DockerEngine,
+    pub(crate) self_heal: Arc<docker_self_heal::DockerSelfHeal>,
 }
 impl DockerManifestEnsureExecutor {
     pub(crate) fn new(state_dir: PathBuf) -> Self {
+        let self_heal = docker_self_heal::DockerSelfHeal::new(state_dir.clone());
         Self {
             state_dir,
             engine: DockerEngine::docker(),
+            self_heal,
         }
     }
+    pub(crate) fn with_self_heal(
+        mut self,
+        self_heal: Arc<docker_self_heal::DockerSelfHeal>,
+    ) -> Self {
+        self.self_heal = self_heal;
+        self
+    }
 }
+#[expect(clippy::too_many_arguments, reason = "internal stage handoff")]
+async fn run_manifest_ensure_seed(
+    executor: &DockerManifestEnsureExecutor,
+    plan: &SetupPlan,
+    workspace: &Path,
+    deadline: &async_engine::Deadline,
+    registry: &RegistryActor,
+    volumes: &[ManifestVolumeResource],
+    volume_modes: &BTreeMap<String, bosn_core::manifest::VolumeMode>,
+    cancellation: &async_engine::CancellationToken,
+    logs: &crate::raw_run_log::JobLogSink,
+) -> Result<PreparedSetupEnsure, String> {
+    executor
+        .self_heal
+        .run_with_retry(logs, |watcher| async move {
+            let (events, receiver) = async_engine::channel(MANIFEST_ENGINE_EVENT_QUEUE);
+            let setup_logs = logs.clone();
+            let forwarder = async_engine::launch(async move {
+                drain_private_setup_output(
+                    receiver,
+                    &setup_logs,
+                    SecretMasker::new(std::iter::empty::<&str>()),
+                    Some(watcher),
+                )
+                .await
+            });
+            let pipeline = SetupEnsurePipeline {
+                plan,
+                workspace: workspace.to_path_buf(),
+                deadline,
+                prepare_output: MANIFEST_SETUP_OUTPUT_LIMIT,
+                ensure_output: MANIFEST_SETUP_OUTPUT_LIMIT,
+            };
+            let result = crate::volume_seed::SeedContext {
+                state_dir: &executor.state_dir,
+                engine: &executor.engine,
+                registry,
+                volumes,
+            }
+            .execute(volume_modes, &pipeline, cancellation, &events, logs)
+            .await;
+            drop(events);
+            forwarder
+                .await
+                .map_err(|_| "manifest log forwarder stopped".to_owned())??;
+            result
+        })
+        .await
+}
+
 impl ManifestEnsureExecutor for DockerManifestEnsureExecutor {
     fn execute<'a>(
         &'a self,
@@ -95,40 +159,22 @@ impl ManifestEnsureExecutor for DockerManifestEnsureExecutor {
                 volume_modes,
                 ..
             } = runtime;
-            let (events, receiver) = async_engine::channel(MANIFEST_ENGINE_EVENT_QUEUE);
-            // Pull/build output is retained privately and counts as activity.
-            let setup_logs = logs.clone();
-            let forwarder = async_engine::launch(async move {
-                drain_private_setup_output(
-                    receiver,
-                    &setup_logs,
-                    SecretMasker::new(std::iter::empty::<&str>()),
-                )
-                .await
-            });
-            let pipeline = SetupEnsurePipeline {
-                plan: &plan,
-                workspace: request.workspace.clone(),
-                deadline: &deadline,
-                prepare_output: MANIFEST_SETUP_OUTPUT_LIMIT,
-                ensure_output: MANIFEST_SETUP_OUTPUT_LIMIT,
-            };
             logs.send("[manifest] preparing immutable application image".into())
                 .await
                 .map_err(|_| "manifest log consumer closed".to_owned())?;
-            let result = crate::volume_seed::SeedContext {
-                state_dir: &self.state_dir,
-                engine: &self.engine,
+            let result = run_manifest_ensure_seed(
+                self,
+                &plan,
+                &request.workspace,
+                &deadline,
                 registry,
-                volumes: &volumes,
-            }
-            .execute(&volume_modes, &pipeline, cancellation, &events, logs)
-            .await;
-            drop(events);
-            forwarder
-                .await
-                .map_err(|_| "manifest log forwarder stopped".to_owned())??;
-            let result = result.map_err(|error| setup_failure_with_raw(error, logs))?;
+                &volumes,
+                &volume_modes,
+                cancellation,
+                logs,
+            )
+            .await
+            .map_err(|error| setup_failure_with_raw(error, logs))?;
             if result.ensured.image_identity != result.prepared.observed_identity {
                 return Err("manifest ensure image receipt does not match ensured app".into());
             }
@@ -177,6 +223,7 @@ impl ManifestEnsureExecutor for DockerManifestEnsureExecutor {
 pub struct DockerManifestAppTaskExecutor {
     pub(crate) state_dir: PathBuf,
     pub(crate) engine: DockerEngine,
+    pub(crate) self_heal: Arc<docker_self_heal::DockerSelfHeal>,
     pub(crate) guest_ssh: Arc<dyn GuestSshTaskTransport>,
     /// `github_api = "proxy"` (#308): the host `gh` used for the credential,
     /// the upstream, and the ETag cache shared by every task's proxy.
@@ -186,15 +233,138 @@ pub struct DockerManifestAppTaskExecutor {
 }
 impl DockerManifestAppTaskExecutor {
     pub(crate) fn new(state_dir: PathBuf) -> Self {
+        let self_heal = docker_self_heal::DockerSelfHeal::new(state_dir.clone());
         Self {
             state_dir,
             engine: DockerEngine::docker(),
+            self_heal,
             guest_ssh: Arc::new(NativeGuestSshTaskTransport),
             gh_program: "gh".into(),
             github_upstream: github_proxy::GITHUB_API_UPSTREAM.into(),
             github_cache: Arc::new(github_proxy::ResponseCache::default()),
         }
     }
+    pub(crate) fn with_self_heal(
+        mut self,
+        self_heal: Arc<docker_self_heal::DockerSelfHeal>,
+    ) -> Self {
+        self.self_heal = self_heal;
+        self
+    }
+}
+
+struct ManifestAppStageMeta<'a> {
+    keep: bool,
+    volumes: &'a [ManifestVolumeResource],
+    volume_modes: &'a BTreeMap<String, bosn_core::manifest::VolumeMode>,
+    autostart: bool,
+    overlay_sources: &'a [crate::overlay_source::OverlaySource],
+}
+
+#[expect(clippy::too_many_arguments, reason = "internal stage handoff")]
+async fn prepare_manifest_app_stage(
+    executor: &DockerManifestAppTaskExecutor,
+    plan: &SetupPlan,
+    request: &ManifestAppTaskJobRequest,
+    meta: &ManifestAppStageMeta<'_>,
+    masked: &[String],
+    deadline: &async_engine::Deadline,
+    session: &dyn ManifestAppTaskSessionRecorder,
+    cancellation: &async_engine::CancellationToken,
+    logs: &crate::raw_run_log::JobLogSink,
+    events: &async_engine::Sender<EngineEvent>,
+    ephemeral: &mut crate::ephemeral_task::TaskLifetime,
+) -> Result<(PreparedImage, SetupEnsureResult), String> {
+    let ephem_slot = std::sync::Mutex::new(std::mem::take(ephemeral));
+    let outcome = executor
+        .self_heal
+        .run_with_retry(logs, |watcher| {
+            let ephem_slot = &ephem_slot;
+            async move {
+                let remaining = deadline.remaining();
+                if cancellation.is_cancelled() || remaining.is_zero() {
+                    return Err("manifest app task ended before image verification".into());
+                }
+                logs.send("[manifest-app-task] verifying immutable application image".into())
+                    .await
+                    .map_err(|_| "manifest app task log consumer closed".to_owned())?;
+                let (setup_events, setup_receiver) =
+                    async_engine::channel(MANIFEST_ENGINE_EVENT_QUEUE);
+                let setup_logs = logs.clone();
+                let setup_masker = SecretMasker::new(masked.iter());
+                let setup_watcher = watcher.clone();
+                let setup_drain = async_engine::launch(async move {
+                    drain_private_setup_output(
+                        setup_receiver,
+                        &setup_logs,
+                        setup_masker,
+                        Some(setup_watcher),
+                    )
+                    .await
+                });
+                let prepared = crate::ephemeral_task::prepare_image(
+                    &executor.engine,
+                    (plan, meta.keep),
+                    RunOptions::streaming(remaining, MANIFEST_SETUP_OUTPUT_LIMIT),
+                    cancellation,
+                    &setup_events,
+                )
+                .await;
+                drop(setup_events);
+                setup_drain
+                    .await
+                    .map_err(|_| "manifest setup output drain stopped".to_owned())??;
+                let prepared =
+                    prepared.map_err(|error| setup_failure_with_raw(error.to_string(), logs))?;
+                let remaining = deadline.remaining();
+                if cancellation.is_cancelled() || remaining.is_zero() {
+                    return Err("manifest app task ended before ownership inspection".into());
+                }
+                logs.send("[manifest-app-task] proving exact managed application ownership".into())
+                    .await
+                    .map_err(|_| "manifest app task log consumer closed".to_owned())?;
+                let (prep_events, mut prep_rx) = async_engine::channel(MANIFEST_ENGINE_EVENT_QUEUE);
+                let outer_events = events.clone();
+                let prep_watcher = watcher.clone();
+                let prep_forward = async_engine::launch(async move {
+                    while let Some(event) = prep_rx.recv().await {
+                        prep_watcher.observe(&event);
+                        if outer_events.send(event).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+                let mut local_ephemeral = crate::ephemeral_task::TaskLifetime::default();
+                let observed = crate::ephemeral_task::prepare(
+                    &executor.engine,
+                    plan,
+                    &prepared,
+                    request,
+                    (
+                        meta.keep,
+                        &executor.state_dir,
+                        meta.volumes,
+                        meta.volume_modes,
+                        meta.autostart,
+                        meta.overlay_sources,
+                    ),
+                    session,
+                    cancellation,
+                    &prep_events,
+                    remaining,
+                    &mut local_ephemeral,
+                )
+                .await
+                .map_err(|error| error.to_string());
+                drop(prep_events);
+                let _ = prep_forward.await;
+                *ephem_slot.lock().unwrap() = local_ephemeral;
+                Ok((prepared, observed?))
+            }
+        })
+        .await;
+    *ephemeral = ephem_slot.into_inner().unwrap();
+    outcome
 }
 impl ManifestAppTaskExecutor for DockerManifestAppTaskExecutor {
     #[expect(clippy::too_many_lines, reason = "baseline, ci.yml#229")]
@@ -269,7 +439,6 @@ impl ManifestAppTaskExecutor for DockerManifestAppTaskExecutor {
             } else {
                 None
             };
-            let setup_masker = SecretMasker::new(masked.iter());
             let error_masker = SecretMasker::new(masked.iter());
             let mut stream_masker = SecretMasker::new(masked.iter());
             let (events, mut receiver) = async_engine::channel(MANIFEST_ENGINE_EVENT_QUEUE);
@@ -313,39 +482,27 @@ impl ManifestAppTaskExecutor for DockerManifestAppTaskExecutor {
                         "manifest task secrets are not supported for macOS guest tasks".into(),
                     );
                 }
-                let remaining = deadline.remaining();
-                if cancellation.is_cancelled() || remaining.is_zero() {
-                    return Err("manifest app task ended before image verification".into());
-                }
-                logs.send("[manifest-app-task] verifying immutable application image".into())
-                    .await
-                    .map_err(|_| "manifest app task log consumer closed".to_owned())?;
-                let (setup_events, setup_receiver) = async_engine::channel(MANIFEST_ENGINE_EVENT_QUEUE);
-                let setup_logs = logs.clone();
-                let setup_drain = async_engine::launch(async move {
-                    drain_private_setup_output(setup_receiver, &setup_logs, setup_masker).await
-                });
-                let prepared = crate::ephemeral_task::prepare_image(
-                    &self.engine,
-                    (&plan, runtime.keep),
-                    RunOptions::streaming(remaining, MANIFEST_SETUP_OUTPUT_LIMIT),
+                let stage_meta = ManifestAppStageMeta {
+                    keep: runtime.keep,
+                    volumes: &runtime.volumes,
+                    volume_modes: &runtime.volume_modes,
+                    autostart: runtime.autostart,
+                    overlay_sources: &runtime.overlay_sources,
+                };
+                let (prepared, observed) = prepare_manifest_app_stage(
+                    self,
+                    &plan,
+                    &request,
+                    &stage_meta,
+                    &masked,
+                    &deadline,
+                    session,
                     cancellation,
-                    &setup_events,
-                ).await;
-                drop(setup_events);
-                setup_drain.await.map_err(|_| "manifest setup output drain stopped".to_owned())??;
-                let prepared = prepared.map_err(|error| setup_failure_with_raw(error.to_string(), logs))?;
-                let remaining = deadline.remaining();
-                if cancellation.is_cancelled() || remaining.is_zero() {
-                    return Err("manifest app task ended before ownership inspection".into());
-                }
-                logs.send("[manifest-app-task] proving exact managed application ownership".into())
-                    .await
-                    .map_err(|_| "manifest app task log consumer closed".to_owned())?;
-                let observed = crate::ephemeral_task::prepare(
-                    &self.engine, &plan, &prepared, &request, (runtime.keep, &self.state_dir, &runtime.volumes, &runtime.volume_modes, runtime.autostart, &runtime.overlay_sources),
-                    session, cancellation, &events, remaining, &mut ephemeral,
-                ).await.map_err(|error| error.to_string())?;
+                    logs,
+                    &events,
+                    &mut ephemeral,
+                )
+                .await?;
                 // #314: name the verified container and the checkout its
                 // binds were proven against, so a run in one worktree can be
                 // seen not to target another worktree's tree.

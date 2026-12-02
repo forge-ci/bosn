@@ -13,17 +13,29 @@ pub(crate) use idle_exit::IdleGate;
 impl Service {
     pub fn new(state_dir: impl Into<PathBuf>) -> Self {
         let state_dir = state_dir.into();
+        let self_heal = docker_self_heal::DockerSelfHeal::new(state_dir.clone());
         Self {
-            setup_executor: Arc::new(DockerSetupPrepareExecutor::new(state_dir.clone())),
-            setup_task_executor: Arc::new(DockerSetupTaskExecutor::new(state_dir.clone())),
+            setup_executor: Arc::new(
+                DockerSetupPrepareExecutor::new(state_dir.clone())
+                    .with_self_heal(Arc::clone(&self_heal)),
+            ),
+            setup_task_executor: Arc::new(
+                DockerSetupTaskExecutor::new(state_dir.clone())
+                    .with_self_heal(Arc::clone(&self_heal)),
+            ),
             setup_app_task_executor: Arc::new(DockerSetupAppTaskExecutor::new(state_dir.clone())),
-            setup_ensure_executor: Arc::new(DockerSetupEnsureExecutor::new(state_dir.clone())),
-            manifest_ensure_executor: Arc::new(DockerManifestEnsureExecutor::new(
-                state_dir.clone(),
-            )),
-            manifest_app_task_executor: Arc::new(DockerManifestAppTaskExecutor::new(
-                state_dir.clone(),
-            )),
+            setup_ensure_executor: Arc::new(
+                DockerSetupEnsureExecutor::new(state_dir.clone())
+                    .with_self_heal(Arc::clone(&self_heal)),
+            ),
+            manifest_ensure_executor: Arc::new(
+                DockerManifestEnsureExecutor::new(state_dir.clone())
+                    .with_self_heal(Arc::clone(&self_heal)),
+            ),
+            manifest_app_task_executor: Arc::new(
+                DockerManifestAppTaskExecutor::new(state_dir.clone())
+                    .with_self_heal(Arc::clone(&self_heal)),
+            ),
             setup_adopt_executor: Arc::new(DockerSetupAdoptExecutor::new(state_dir.clone())),
             doctor_executor: Arc::new(DockerDoctorExecutor::new()),
             setup_reconcile_executor: Arc::new(DockerSetupReconcileExecutor::new()),
@@ -36,6 +48,7 @@ impl Service {
             }),
             act_backend: Arc::new(ci::engine::DockerActBackend::default()),
             identity_probe: default_identity_probe(),
+            self_heal,
             state_dir,
             stop: CancellationSource::new(),
             capacity: None,
@@ -177,6 +190,7 @@ impl Service {
     )]
     pub async fn serve(self) -> Result<(), Error> {
         ipc::ensure_owner_private_directory(&self.state_dir)?;
+        self.self_heal.startup_check().await;
         let db = self.state_dir.join("registry.sqlite3");
         let registry = match kernal_api::platform::fs::path_identity(&db) {
             Ok(Some(_)) => open_writer_past_dying_holder(&db).await?,
@@ -594,6 +608,13 @@ impl Service {
             #[cfg(test)]
             self.registry_storage_gate,
         );
+        let _bridge_recovery = spawn_host_bridge_recovery(
+            Arc::clone(&self.self_heal),
+            actor.clone(),
+            jobs.clone(),
+            ci.clone(),
+            self.stop.token(),
+        );
         let mut clients = async_engine::TaskGroup::new();
         let mut last_active = Instant::now();
         // A short idle limit is checked as often as it can expire.
@@ -692,8 +713,40 @@ impl Service {
         actor.stop().await;
         let _ = worker.await;
         let _ = storage_maintenance.await;
+        self.self_heal.shutdown().await;
         Ok(())
     }
+}
+
+/// Periodically checks whether a previously missing host `docker0` bridge has
+/// recovered while the daemon is idle, returning from managed rootless Docker
+/// back to host Docker as soon as it is safe.
+fn spawn_host_bridge_recovery(
+    self_heal: Arc<docker_self_heal::DockerSelfHeal>,
+    actor: RegistryActor,
+    jobs: JobActor,
+    ci: ci::CiRuntime,
+    stop: async_engine::CancellationToken,
+) -> async_engine::Task<()> {
+    async_engine::launch(async move {
+        const RECHECK_INTERVAL: Duration = Duration::from_secs(60);
+        loop {
+            if async_engine::cancellable(&stop, async_engine::sleep(RECHECK_INTERVAL))
+                .await
+                .is_err()
+            {
+                break;
+            }
+            if !self_heal.is_active() {
+                continue;
+            }
+            let admission = ci.admission();
+            let _guard = admission.lock().await;
+            if matches!(handoff::busy_reason(&actor, &jobs, &ci).await, Ok(None)) {
+                let _ = self_heal.maybe_return_to_host_while_idle().await;
+            }
+        }
+    })
 }
 
 /// How often an idle-exit daemon re-checks whether it is idle.
@@ -725,6 +778,8 @@ pub struct Service {
     /// Read-only evidence about a previous registry, consulted when the
     /// database is absent (#515).
     pub(crate) identity_probe: Arc<dyn RegistryIdentityProbe>,
+    /// Managed rootless Docker self-healer for broken host `docker0` bridges.
+    pub(crate) self_heal: Arc<docker_self_heal::DockerSelfHeal>,
     /// See [`Service::with_idle_exit`].
     pub(crate) idle_exit: Option<Duration>,
 }
