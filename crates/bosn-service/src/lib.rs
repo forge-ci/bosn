@@ -91,6 +91,7 @@ mod host_probe;
 mod secure_random;
 #[cfg(test)]
 mod secure_random_tests;
+pub mod session_env;
 pub use handoff::IdleHandoff;
 mod ephemeral_task;
 mod overlay_source;

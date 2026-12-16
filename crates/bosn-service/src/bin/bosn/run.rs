@@ -525,8 +525,10 @@ where
 
 fn spawn_on_demand(executable: &Path, state_dir: &Path) -> Result<std::process::Child, String> {
     let mut command = std::process::Command::new(executable);
+    for name in bosn_service::session_env::markers(std::env::vars_os()) {
+        command.env_remove(name);
+    }
     command
-        .env_remove(super::daemon::ORIGINATOR_ENV)
         .arg("daemon")
         .arg("serve")
         .arg("--state-dir")
