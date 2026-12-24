@@ -50,6 +50,12 @@ pub const DEFAULT_VOLUME_TTL: Duration = Duration::from_secs(14 * 86_400);
 /// a later generation.
 pub const DEFAULT_IMAGE_TTL: Duration = Duration::from_secs(30 * 86_400);
 
+/// Default age gate for an owned network with nothing attached (#931).
+///
+/// It holds no data and is recreated by the next run, while each one kept costs a subnet of
+/// Docker's default pool, so it waits only for the same idle floor as a volume.
+pub const DEFAULT_NETWORK_TTL: Duration = DEFAULT_IDLE_VOLUME_FLOOR;
+
 /// Default byte budget for idle owned volumes (#545 follow-up).
 ///
 /// The 14-day volume gate alone is not a bound: setup content changes mint fresh
@@ -175,7 +181,8 @@ impl RetentionPolicy {
             ResourceKind::Container => Some(self.container_ttl),
             ResourceKind::Volume => Some(self.volume_ttl),
             ResourceKind::Image => Some(self.image_ttl),
-            ResourceKind::Builder | ResourceKind::Network => None,
+            ResourceKind::Network => Some(DEFAULT_NETWORK_TTL),
+            ResourceKind::Builder => None,
         }
     }
 
@@ -337,7 +344,7 @@ pub fn classify_managed(
         OwnershipClass::Ours | OwnershipClass::Unlabeled => {}
     }
 
-    // 2. Scope. A network or builder record has no age-based contract here.
+    // 2. Scope. A builder record has no age-based contract here.
     let Some(ttl) = policy.ttl_for(artifact.kind) else {
         verdict.hold = Some(HoldReason::UnsupportedKind);
         return verdict;
@@ -457,7 +464,9 @@ pub fn plan_managed_with(
         .iter()
         .map(|artifact| {
             let mut verdict = classify_managed(artifact, our_registry, policy);
-            if matches!(verdict.hold, None | Some(HoldReason::WithinTtl))
+            // A network holds no work, so an unfinished checkout never keeps one (#931).
+            if artifact.kind != ResourceKind::Network
+                && matches!(verdict.hold, None | Some(HoldReason::WithinTtl))
                 && artifact
                     .labels
                     .get(crate::LABEL_WORKSPACE)
@@ -600,14 +609,14 @@ fn apply_budget(plan: &mut RetentionPlan, policy: RetentionPolicy) {
     plan.deferred_bytes = deferred_bytes;
 }
 
-/// Containers before volumes before images.
+/// Containers before networks before volumes before images: an attached container holds both.
 fn kind_rank(kind: ResourceKind) -> u8 {
     match kind {
         ResourceKind::Container => 0,
-        ResourceKind::Volume => 1,
-        ResourceKind::Image => 2,
-        ResourceKind::Builder => 3,
-        ResourceKind::Network => 4,
+        ResourceKind::Network => 1,
+        ResourceKind::Volume => 2,
+        ResourceKind::Image => 3,
+        ResourceKind::Builder => 4,
     }
 }
 

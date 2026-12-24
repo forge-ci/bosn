@@ -272,7 +272,7 @@ impl CommandResult {
         !self.stderr_abandoned
             && self.exit_code == 1
             && errors.peek().is_some()
-            && errors.all(|line| line.contains("no such "))
+            && errors.all(managed_reads::names_missing_object)
     }
 }
 

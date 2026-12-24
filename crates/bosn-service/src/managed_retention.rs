@@ -257,7 +257,7 @@ fn retention_with_backing_disk(
     }
 }
 
-/// Read every Bosn-labeled container, volume and image, with ages and liveness.
+/// Read every Bosn-labeled container, network, volume and image, with ages and liveness.
 ///
 /// Returns the observations and, separately, a refusal reason when any read was incomplete.
 /// A partial read yields no observations at all rather than a partial set, because an
@@ -300,6 +300,7 @@ fn observe_owned(
         &mut artifacts,
         &mut unreadable,
     );
+    networks::observe(engine, options, authority, &mut artifacts, &mut unreadable);
     observe_images(
         engine,
         options,
@@ -606,6 +607,10 @@ fn revalidate(
                 entry.size_bytes(),
             )
         }
+        ResourceKind::Network => match networks::reread(engine, &candidate.id, options)? {
+            Some(network) => network,
+            None => return Ok(Recheck::Gone),
+        },
         _ => return Err("unsupported kind for removal".to_owned()),
     };
     let Some(age) = age else {
@@ -655,6 +660,7 @@ fn remove_owned(engine: &DockerEngine, candidate: &RetentionVerdict) -> Result<b
         // failure and moves on from.
         ResourceKind::Container => vec!["rm".into(), candidate.id.as_str().into()],
         ResourceKind::Volume => vec!["volume".into(), "rm".into(), candidate.id.as_str().into()],
+        ResourceKind::Network => vec!["network".into(), "rm".into(), candidate.id.as_str().into()],
         ResourceKind::Image => images::removal_argv(engine, &candidate.id),
         _ => return Err("unsupported kind for removal".to_owned()),
     };
@@ -979,6 +985,7 @@ mod idle;
 mod image_facts;
 mod images;
 mod merged_branches;
+mod networks;
 mod pressure;
 pub use pressure::backing_volume_under_pressure;
 pub(crate) mod registered;

@@ -185,10 +185,61 @@ fn an_unlabelled_object_is_never_ours_to_reclaim() {
 }
 
 #[test]
-fn networks_and_builders_are_out_of_scope() {
-    let network = artifact("n", ResourceKind::Network, Some(1e12), false, &[]);
-    let verdict = classify_managed(&network, Some(REGISTRY), RetentionPolicy::default());
+fn builders_are_out_of_scope() {
+    let builder = artifact("b", ResourceKind::Builder, Some(1e12), false, &[]);
+    let verdict = classify_managed(&builder, Some(REGISTRY), RetentionPolicy::default());
     assert_eq!(verdict.hold, Some(HoldReason::UnsupportedKind));
+}
+
+#[test]
+fn an_idle_owned_network_is_reclaimed_after_containers_and_before_volumes() {
+    let policy = RetentionPolicy::default();
+    let past = DEFAULT_NETWORK_TTL.as_secs_f64() + 1.0;
+    let hold = |age, in_use, overrides: &[(&str, &str)]| {
+        let network = artifact("n", ResourceKind::Network, Some(age), in_use, overrides);
+        classify_managed(&network, Some(REGISTRY), policy).hold
+    };
+    assert_eq!(hold(past, false, &[]), None);
+    assert_eq!(hold(1.0, false, &[]), Some(HoldReason::WithinTtl));
+    assert_eq!(hold(past, true, &[]), Some(HoldReason::InUse));
+    assert_eq!(
+        hold(past, false, &[(LABEL_REGISTRY, "someone-else")]),
+        Some(HoldReason::ForeignRegistry)
+    );
+
+    let volume = artifact("v", ResourceKind::Volume, Some(1e12), false, &[]);
+    let network = artifact("n", ResourceKind::Network, Some(past), false, &[]);
+    let plan = plan_managed(&[volume, network, old_container()], Some(REGISTRY), policy);
+    let kinds: Vec<_> = plan.candidates.iter().map(|verdict| verdict.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            ResourceKind::Container,
+            ResourceKind::Network,
+            ResourceKind::Volume
+        ]
+    );
+}
+
+#[test]
+fn an_unfinished_workspace_does_not_hold_an_idle_network() {
+    let network = artifact(
+        "n",
+        ResourceKind::Network,
+        Some(1e12),
+        false,
+        &[(LABEL_WORKSPACE, "/dirty")],
+    );
+    let mut facts = EagerFacts::default();
+    facts.families.insert("/dirty".into(), "family".into());
+    assert!(facts.unfinished_workspace("/dirty"));
+    let plan = plan_managed_with(
+        &[network],
+        Some(REGISTRY),
+        RetentionPolicy::default(),
+        &facts,
+    );
+    assert_eq!(plan.candidates.len(), 1, "{:?}", plan.held);
 }
 
 #[test]
