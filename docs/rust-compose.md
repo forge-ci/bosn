@@ -38,6 +38,18 @@ environment-list entries, non-name-only per-service network options, undeclared 
 resources, and unsafe/escaping source or target paths. Errors are structured rather than
 falling back to raw Docker/Compose execution.
 
+The planner also refuses input whose literal text would mean something else to Compose (#931):
+
+- **Interpolation.** `$NAME` and `${NAME}` anywhere outside an `x-*` field are refused, because
+  planning them verbatim would run a different value. `$$` is a literal dollar, as in Compose.
+- **Dependency cycles**, naming the services in the cycle.
+- **`condition: service_healthy`** on a service that disables its healthcheck. A service that
+  declares none may still inherit one from its image, so that is decided at apply time.
+
+String `command` and `entrypoint` values are split into words with POSIX quoting and no
+expansion. A string `healthcheck.test` becomes `CMD-SHELL`; a list must start with `NONE`,
+`CMD` or `CMD-SHELL`.
+
 The path rule is lexical and pure: build and bind sources must be non-absolute, use `/`, and
 cannot contain `..`; container targets must be normalized absolute paths without `..`. A
 future daemon supplies the selected roots and revalidates them before any materialization or
