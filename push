@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 PROOFT = (
-    "git+https://github.com/forge-ci/prooft@406c7f99b22fab11b8aee2b063eea33741e15fb5"
+    "git+https://github.com/forge-ci/prooft@1a869b3b1afafdad73b5661acc7eb3a1611ebc29"
 )
 BYPASS_FLAGS = frozenset({"-h", "--help", "--dry-run"})
 
