@@ -5,6 +5,7 @@
 //! `cargo test -p bosn-core --test integration -- <module>::`.
 
 mod compose;
+mod compose_project;
 mod domain;
 mod manifest;
 mod setup;
