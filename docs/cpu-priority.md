@@ -16,7 +16,9 @@ Bosn below other containers and services but not below the desktop.
 
 At daemon start Bosn re-weights the running containers it owns (this registry's,
 plus setup containers) with `docker update`, so containers created before #643
-need no recreation. The daemon log reports the count and the placement in use:
+need no recreation. The pass runs in the background: a Docker that is slow to answer
+delays neither the daemon's socket nor a requested stop. The daemon log reports the
+count and the placement in use:
 
 ```
 bosn priority: 3 running container(s) at --cpu-shares=256; placement bosn.slice

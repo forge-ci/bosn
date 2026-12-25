@@ -148,7 +148,12 @@ fn async_capture_leaves_the_kernel_runtime_responsive() {
     let observed = Arc::clone(&timer_at);
     let (result, ()) = runtime().run(async {
         kernal_api::async_engine::join(
-            engine.capture_async(RunOptions::bounded(Duration::from_secs(2), 128)),
+            async {
+                let result = engine
+                    .capture_async(RunOptions::bounded(Duration::from_secs(20), 128))
+                    .await;
+                (result, started.elapsed().as_millis() as u64)
+            },
             async move {
                 kernal_api::async_engine::sleep(Duration::from_millis(20)).await;
                 observed.store(started.elapsed().as_millis() as u64, Ordering::Release);
@@ -156,9 +161,11 @@ fn async_capture_leaves_the_kernel_runtime_responsive() {
         )
         .await
     });
+    let (result, captured_at) = result;
     assert!(result.is_ok());
+    // Compared with the capture itself, not with a wall-clock limit a loaded machine misses.
     assert!(
-        timer_at.load(Ordering::Acquire) < 150,
+        timer_at.load(Ordering::Acquire) < captured_at,
         "timer ran only after blocking capture"
     );
 }
@@ -199,11 +206,16 @@ fn slow_output_consumer_fails_without_blocking_and_reaps_the_client() {
     let observed = Arc::clone(&timer);
     let (result, ()) = runtime().run(async {
         kernal_api::async_engine::join(
-            engine.stream(
-                RunOptions::streaming(Duration::from_secs(2), 32 * 1024),
-                None,
-                &sender,
-            ),
+            async {
+                let result = engine
+                    .stream(
+                        RunOptions::streaming(Duration::from_secs(2), 32 * 1024),
+                        None,
+                        &sender,
+                    )
+                    .await;
+                (result, started.elapsed().as_millis() as u64)
+            },
             async move {
                 kernal_api::async_engine::sleep(Duration::from_millis(20)).await;
                 observed.store(started.elapsed().as_millis() as u64, Ordering::Release);
@@ -211,6 +223,7 @@ fn slow_output_consumer_fails_without_blocking_and_reaps_the_client() {
         )
         .await
     });
+    let (result, streamed_at) = result;
     let pid = match result {
         Err(CommandError::OutputConsumerSlow {
             reaped_pid: Some(pid),
@@ -219,7 +232,7 @@ fn slow_output_consumer_fails_without_blocking_and_reaps_the_client() {
         other => panic!("expected a reaped slow-consumer failure, got {other:?}"),
     };
     assert!(
-        timer.load(Ordering::Acquire) < 150,
+        timer.load(Ordering::Acquire) < streamed_at,
         "stream blocked the runtime on its consumer"
     );
     assert!(matches!(

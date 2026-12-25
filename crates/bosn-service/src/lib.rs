@@ -129,6 +129,7 @@ pub mod secrets;
 mod service;
 mod setup_adopt;
 mod setup_executors;
+mod startup_housekeeping;
 mod task_executors;
 mod task_runner;
 mod transport;

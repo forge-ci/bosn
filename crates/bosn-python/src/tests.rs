@@ -55,7 +55,10 @@ fn isolated_python_fixture(test: &str) -> bool {
     let output = kernal_api::run_bounded_command(
         kernal_api::SpawnSpec::new(std::env::current_exe().expect("test executable"))
             .args(["--exact", test])
-            .env(CHILD, std::process::id().to_string()),
+            .env(CHILD, std::process::id().to_string())
+            // The fake daemon has no engine work: a Docker that is slow or absent on this
+            // machine must not decide when it is ready.
+            .env("DOCKER_HOST", "tcp://127.0.0.1:1"),
         // A liveness guard for a loaded machine, never a speed assertion (#412).
         Duration::from_secs(60),
         65536,
@@ -633,6 +636,11 @@ fn python_prepare_input_and_diagnostics_do_not_expose_credentials() {
 #[cfg(feature = "embedded-python-tests")]
 #[test]
 fn python_registry_diagnostics_match_the_authenticated_daemon_surface() {
+    if isolated_python_fixture(
+        "tests::python_registry_diagnostics_match_the_authenticated_daemon_surface",
+    ) {
+        return;
+    }
     Python::initialize();
     let temporary = kernal_api::platform::fs::TemporaryDirectory::new().unwrap();
     let state = temporary.path().join("state");
@@ -682,15 +690,20 @@ fn python_registry_diagnostics_match_the_authenticated_daemon_surface() {
 #[cfg(feature = "embedded-python-tests")]
 async fn wait_for_client(state: &Path) -> ServiceClient {
     let client = ServiceClient::for_state(state).unwrap();
-    // Up to 5 s: a loaded machine (a parallel build) can take well over
-    // 500 ms to bring the fake daemon up; the common case still polls fast.
-    for _ in 0..500 {
-        if client.ping().await.is_ok() {
-            return client;
-        }
+    // A liveness budget for a loaded machine, as in bosn-service (#749); the
+    // common case still polls fast.
+    let started = std::time::Instant::now();
+    loop {
+        let error = match client.ping().await {
+            Ok(_) => return client,
+            Err(error) => error,
+        };
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "fake daemon did not become ready within 30s; last ping error: {error}"
+        );
         async_engine::sleep(Duration::from_millis(10)).await;
     }
-    panic!("fake daemon did not become ready");
 }
 
 #[cfg(feature = "embedded-python-tests")]
