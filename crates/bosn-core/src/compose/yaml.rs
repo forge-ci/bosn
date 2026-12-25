@@ -145,7 +145,10 @@ pub(crate) fn optional_command(
     path: &str,
 ) -> Result<Option<Vec<String>>, ComposeError> {
     get(map, key)
-        .map(|value| string_or_list(value, path))
+        .map(|value| match value {
+            Value::String(text) => split_words(text, path),
+            list => string_list(list, path),
+        })
         .transpose()
 }
 pub(crate) fn scalar_string(value: &Value, path: &str) -> Result<String, ComposeError> {

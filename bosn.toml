@@ -84,3 +84,9 @@ cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-service --lib -
 [task.ci-timeouts-test]
 stack = "test"
 cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-service --lib --locked -- ci_stage_timeouts && soldr cargo test -p bosn-service --lib --locked -- ci::lifecycle::tests::native && soldr cargo test -p bosn-service --lib --locked -- restart_marks_unfinished_runs_interrupted_and_keeps_finished_ones && soldr cargo test -p bosn-service --lib --locked -- published_schema_matches_the_types && soldr cargo check -p bosn-service --locked"
+
+# Compose planning and the multi-service project path (#931); reuses the
+# isolated test stack.
+[task.compose-test]
+stack = "test"
+cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-core --test integration --locked -- compose::"

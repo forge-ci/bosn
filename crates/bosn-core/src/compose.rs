@@ -16,7 +16,10 @@ use crate::{
     MAX_ENVIRONMENT_ENTRIES, MAX_MOUNTS, SETUP_DOCUMENT_VERSION, SetupApp, SetupDocument,
     SetupSource, WorkspaceMount,
 };
+mod graph;
+mod literal;
 mod yaml;
+use literal::*;
 use yaml::*;
 mod translate;
 pub use translate::*;
@@ -230,7 +233,7 @@ pub fn parse_compose_yaml(source: &str) -> Result<ComposeDocument, ComposeError>
             "supply one YAML mapping using Bosn's documented Compose subset",
         )
     })?;
-    let raw = resolve_merges(raw, "compose")?;
+    let raw = resolve_dollars(resolve_merges(raw, "compose")?, "")?;
     let top = mapping(&raw, "compose")?;
     check_keys(top, TOP_LEVEL_KEYS, "compose")?;
     let name = optional_string(top, "name", "name")?;
@@ -643,24 +646,35 @@ fn parse_healthcheck(value: &Value, path: &str) -> Result<HealthcheckSpec, Compo
         ],
         path,
     )?;
+    let disable = optional_bool(body, "disable", &format!("{path}.disable"))?.unwrap_or(false);
+    let test_path = format!("{path}.test");
     let test = match get(body, "test") {
-        Some(value) => string_or_list(value, &format!("{path}.test"))?,
+        // Compose runs the string form through the container's shell.
+        Some(Value::String(script)) => vec!["CMD-SHELL".into(), script.clone()],
+        Some(value) => string_list(value, &test_path)?,
         None => Vec::new(),
     };
-    if test.is_empty() {
+    let represented = match test.first().map(String::as_str) {
+        Some("NONE") => test.len() == 1,
+        Some("CMD") => test.len() > 1,
+        Some("CMD-SHELL") => test.len() == 2 && !test[1].is_empty(),
+        Some(_) => false,
+        None => disable,
+    };
+    if !represented {
         return Err(invalid(
-            format!("{path}.test"),
-            "healthcheck.test must not be empty",
+            test_path,
+            "healthcheck.test must be a string or a list starting with NONE, CMD or CMD-SHELL",
         ));
     }
     Ok(HealthcheckSpec {
-        test,
         interval: optional_string(body, "interval", &format!("{path}.interval"))?,
         timeout: optional_string(body, "timeout", &format!("{path}.timeout"))?,
         retries: optional_u64(body, "retries", &format!("{path}.retries"))?,
         start_period: optional_string(body, "start_period", &format!("{path}.start_period"))?,
         start_interval: optional_string(body, "start_interval", &format!("{path}.start_interval"))?,
-        disable: optional_bool(body, "disable", &format!("{path}.disable"))?.unwrap_or(false),
+        disable: disable || test.first().is_some_and(|kind| kind == "NONE"),
+        test,
     })
 }
 
@@ -764,7 +778,7 @@ fn validate_references(
                 ));
             }
         }
-        for dependency in spec.depends_on.keys() {
+        for (dependency, condition) in &spec.depends_on {
             if !services.contains_key(dependency) {
                 return Err(ComposeError::new(
                     ComposeErrorCode::Ambiguous,
@@ -773,7 +787,19 @@ fn validate_references(
                     "declare the dependency under services before planning",
                 ));
             }
+            let disabled = services[dependency]
+                .healthcheck
+                .as_ref()
+                .is_some_and(|healthcheck| healthcheck.disable);
+            if disabled && condition.condition == "service_healthy" {
+                return Err(invalid(
+                    format!("services.{service}.depends_on.{dependency}.condition"),
+                    format!(
+                        "service {dependency:?} disables its healthcheck, so it is never healthy"
+                    ),
+                ));
+            }
         }
     }
-    Ok(())
+    graph::start_order(services).map(drop)
 }

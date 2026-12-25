@@ -262,3 +262,105 @@ fn setup_translation_refuses_non_lossless_compose_semantics_with_paths() {
         assert_eq!(error.path, path, "{source}");
     }
 }
+
+fn planned_error(source: &str) -> bosn_core::ComposeError {
+    parse_and_plan_compose_yaml(source).unwrap_err()
+}
+
+#[test]
+fn refuses_variable_interpolation_instead_of_planning_its_literal_text() {
+    for (source, path) in [
+        (
+            "services:\n  a:\n    image: \"x:${TAG:-1}\"\n",
+            "services.a.image",
+        ),
+        (
+            "services:\n  a:\n    image: x\n    environment: {P: $PW}\n",
+            "services.a.environment.P",
+        ),
+        (
+            "services:\n  a:\n    image: x\n    command: [echo, \"a$\"]\n",
+            "services.a.command[1]",
+        ),
+        (
+            "x-base: &base {image: \"$IMAGE\"}\nservices:\n  a:\n    <<: *base\n",
+            "services.a.image",
+        ),
+    ] {
+        let error = planned_error(source);
+        assert_eq!(error.code, ComposeErrorCode::Unsupported, "{source}");
+        assert_eq!(error.path, path, "{source}");
+        assert!(error.remedy.contains("$$"), "{source}");
+    }
+}
+
+#[test]
+fn doubled_dollars_become_one_literal_dollar() {
+    let document = parse_compose_yaml(
+        "x-note: \"$IGNORED\"\nservices:\n  a:\n    image: x\n    command: [sh, -c, \"echo $$HOME $$$$\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        document.services["a"].command.as_ref().unwrap()[2],
+        "echo $HOME $$"
+    );
+}
+
+#[test]
+fn string_commands_are_split_into_words_like_compose() {
+    let document = parse_compose_yaml(
+        r#"
+services:
+  a:
+    image: x
+    command: npm run "two words" 'single $$ quote' esc\ aped ""
+    entrypoint: /bin/tini --
+"#,
+    )
+    .unwrap();
+    let service = &document.services["a"];
+    assert_eq!(
+        service.command.as_ref().unwrap(),
+        &["npm", "run", "two words", "single $ quote", "esc aped", ""]
+    );
+    assert_eq!(service.entrypoint.as_ref().unwrap(), &["/bin/tini", "--"]);
+
+    let error = planned_error("services:\n  a:\n    image: x\n    command: 'echo \"open'\n");
+    assert_eq!(error.code, ComposeErrorCode::InvalidValue);
+    assert_eq!(error.path, "services.a.command");
+}
+
+#[test]
+fn refuses_dependency_cycles_and_names_them() {
+    let error = planned_error(
+        "services:\n  a: {image: x, depends_on: [b]}\n  b: {image: x, depends_on: [c]}\n  c: {image: x, depends_on: [b]}\n",
+    );
+    assert_eq!(error.code, ComposeErrorCode::InvalidValue);
+    assert_eq!(error.path, "services.b.depends_on");
+    assert!(error.message.contains("b -> c -> b"), "{}", error.message);
+
+    let own = planned_error("services:\n  a: {image: x, depends_on: [a]}\n");
+    assert!(own.message.contains("a -> a"), "{}", own.message);
+}
+
+#[test]
+fn healthcheck_forms_are_normalized_and_contradictions_refused() {
+    let document = parse_compose_yaml(
+        "services:\n  a:\n    image: x\n    healthcheck: {test: pg_isready -U me}\n  b:\n    image: x\n    healthcheck: {disable: true}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        document.services["a"].healthcheck.as_ref().unwrap().test,
+        ["CMD-SHELL", "pg_isready -U me"]
+    );
+    assert!(document.services["b"].healthcheck.as_ref().unwrap().disable);
+
+    let bare =
+        planned_error("services:\n  a:\n    image: x\n    healthcheck: {test: [pg_isready]}\n");
+    assert_eq!(bare.path, "services.a.healthcheck.test");
+
+    let disabled = planned_error(
+        "services:\n  a:\n    image: x\n    depends_on: {b: {condition: service_healthy}}\n  b:\n    image: x\n    healthcheck: {disable: true}\n",
+    );
+    assert_eq!(disabled.path, "services.a.depends_on.b.condition");
+}
