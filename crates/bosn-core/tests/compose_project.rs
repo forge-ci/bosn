@@ -110,11 +110,11 @@ fn an_image_another_service_builds_is_that_build() {
             .unwrap()
             .image
     };
-    assert_eq!(image("tests"), &ProjectImage::BuiltBy("app".into()));
-    assert_eq!(image("migrate"), &ProjectImage::BuiltBy("app".into()));
+    assert_eq!(image("tests"), image("app"));
+    assert_eq!(image("migrate"), image("app"));
     assert_eq!(image("db"), &ProjectImage::Reference("postgres:18".into()));
     assert!(
-        matches!(image("app"), ProjectImage::Build { spec, .. } if spec.context.as_str() == "app")
+        matches!(image("app"), ProjectImage::Build { service, spec, .. } if service == "app" && spec.context.as_str() == "app")
     );
 }
 

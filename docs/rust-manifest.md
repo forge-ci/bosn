@@ -49,6 +49,15 @@ Final local result: 19 tests passed (13 domain, 4 manifest, 2 config), with no f
 Formatting, warnings-denied Clippy, and the diff check also passed. The Python reference
 manifest/config tests passed 64 cases, with one Windows-only drive-path test skipped on Linux.
 
+## Compose tasks (#931)
+
+`[task.X] compose = "compose.yaml"` with `service = "tests"` runs that service of a
+[multi-service project](compose-projects.md) instead of a command in a stack. The path is relative
+to the manifest and stays inside its directory. `args` works as below; every other task key, and
+`--stack`, `--no-ensure`, `--detach`, `--clean` and `--wait`, is refused. A manifest with only
+Compose tasks needs no stack. Such tasks run through the CLI; the daemon's manifest operations,
+and so the MCP and Python front doors, do not know them yet.
+
 ## Task arguments
 
 Pass arguments after `--`: `bosn run --task linux -- ffmpeg "b c"`.

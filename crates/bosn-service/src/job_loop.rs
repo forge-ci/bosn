@@ -690,6 +690,7 @@ pub(crate) fn launch_started_setup_jobs(
         };
         let manifest_registry = registry.clone();
         let state_dir = executors.state_dir.clone();
+        let compose_runners = executors.runners.clone();
         tasks.spawn(async move {
             let (text_logs, mut log_receiver) = async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
             let logs = if let Some(state_dir) = state_dir {
@@ -842,6 +843,17 @@ pub(crate) fn launch_started_setup_jobs(
                     manifest_app_task_executor
                         .execute(request, &token, &logs, &manifest_session_recorder)
                         .await,
+                )),
+                SetupJobRequest::Compose(request) => Some((
+                    SetupJobKind::Compose,
+                    compose_project::run_job(
+                        request,
+                        &manifest_registry,
+                        compose_runners.as_deref(),
+                        &token,
+                        &logs,
+                    )
+                    .await,
                 )),
             };
             let state = if token.is_cancelled() {

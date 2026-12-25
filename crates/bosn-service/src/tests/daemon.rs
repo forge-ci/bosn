@@ -954,15 +954,15 @@ const PROTOCOL_SURFACE: [&str; 7] = [
 // #780 adds optional defaulted stage observations to run records and reports.
 // Older clients ignore them and newer clients read older records as empty,
 // so the daemon protocol remains 2.
-// #673: optional slice_cpu in doctor/runners; old peers ignore it, no protocol bump.
-// #767: optional engine_capacity_error in replies is additive, no protocol bump.
+// #673 (slice_cpu) and #767 (engine_capacity_error) are optional and additive, no bump.
 // #833/#671 diagnostics and #777 advisory reply tag 73 (default false) are additive, no bump.
 // #724: protocol 3 adds request tag 32 (task args). Protocol 2 requests omit it;
 // non-empty args require protocol 3. #885 adds optional tag 33 (clean), requiring protocol 4.
-// #666 adds tag 34 (wait), protocol 5/4, reply 74. #307 changes HTTP SSE schema only; no daemon wire change.
+// #666 adds tag 34 (wait), protocol 5/4, reply 74. #307 changes HTTP SSE schema only, not this wire.
+// #931 adds operation 41 and tag 35 (compose_action), protocol 6/5.
 const PROTOCOL_FINGERPRINT: (u32, &str) = (
     DAEMON_PROTOCOL,
-    "8efa400d0a96802c6aa7b07a510eee9d5c0bebb60cb1e69c0b5d14c0e06d4ca1",
+    "cf31e1292c88a4543ca6f6cee05cc553e6a5ae793069d88007995544ee163bf6",
 );
 
 #[test]

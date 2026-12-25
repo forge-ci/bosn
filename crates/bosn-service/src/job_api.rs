@@ -121,6 +121,7 @@ pub(crate) enum SetupJobKind {
     ManifestEnsure,
     ManifestConverge,
     ManifestAppTask,
+    Compose,
 }
 
 impl SetupJobKind {
@@ -134,6 +135,7 @@ impl SetupJobKind {
             Self::ManifestEnsure => "manifest ensure",
             Self::ManifestConverge => "manifest converge",
             Self::ManifestAppTask => "manifest app task",
+            Self::Compose => "compose",
         }
     }
 }
@@ -204,6 +206,7 @@ pub(crate) enum SetupJobRequest {
     ManifestEnsure(ManifestEnsureJobRequest),
     ManifestConverge(ManifestConvergeJobRequest),
     ManifestAppTask(ManifestAppTaskJobRequest),
+    Compose(ComposeJobRequest),
 }
 
 impl SetupJobRequest {
@@ -216,6 +219,7 @@ impl SetupJobRequest {
             Self::ManifestEnsure(_) => SetupJobKind::ManifestEnsure,
             Self::ManifestConverge(_) => SetupJobKind::ManifestConverge,
             Self::ManifestAppTask(_) => SetupJobKind::ManifestAppTask,
+            Self::Compose(_) => SetupJobKind::Compose,
         }
     }
 
@@ -229,6 +233,7 @@ impl SetupJobRequest {
             Self::ManifestEnsure(_) => "manifest-ensure",
             Self::ManifestConverge(_) => "manifest-converge",
             Self::ManifestAppTask(request) => &request.task_name,
+            Self::Compose(request) => request.log_name(),
         }
     }
 
@@ -238,6 +243,7 @@ impl SetupJobRequest {
             Self::ManifestAppTask(request) => {
                 Some((&request.workspace, &request.stack, &request.task_name))
             }
+            Self::Compose(request) => Some((&request.directory, &request.file, request.log_name())),
             _ => None,
         }
     }
@@ -246,6 +252,13 @@ impl SetupJobRequest {
 /// Work submitted with a follow lease and an owner.
 pub(crate) enum FollowedRequest {
     Task(ManifestAppTaskJobRequest),
+    Compose(ComposeJobRequest),
+}
+
+impl From<ComposeJobRequest> for FollowedRequest {
+    fn from(request: ComposeJobRequest) -> Self {
+        Self::Compose(request)
+    }
 }
 
 impl From<ManifestAppTaskJobRequest> for FollowedRequest {

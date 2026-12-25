@@ -68,6 +68,8 @@ pub mod capacity;
 pub mod capacity_observation;
 pub mod ci;
 mod client;
+mod compose_project;
+pub use compose_project::{ComposeAction, ComposeJobRequest};
 mod cpu_reweight;
 pub mod daemon_switch;
 mod diagnostics;

@@ -352,6 +352,7 @@ pub(crate) fn admit_followed(
 ) -> Result<(u64, bool), Error> {
     match request {
         FollowedRequest::Task(request) => admit_manifest_task(jobs, requests, request),
+        FollowedRequest::Compose(request) => compose_project::admit(jobs, requests, request),
     }
 }
 

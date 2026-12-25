@@ -339,3 +339,45 @@ fn task_cpu_requests_are_typed_and_unknown_keys_stay_rejected() {
         );
     }
 }
+
+#[test]
+fn a_task_can_name_a_compose_service_instead_of_a_stack() {
+    let parsed = parse_manifest_toml(
+        "[task.e2e]\ncompose = 'deploy/compose.yaml'\nservice = 'tests'\nargs = false\n",
+        roots(),
+    )
+    .unwrap();
+    assert!(parsed.stacks.is_empty() && parsed.tasks.is_empty());
+    let task = &parsed.compose_tasks["e2e"];
+    assert_eq!(
+        (task.compose.as_str(), task.service.as_str(), task.args),
+        ("deploy/compose.yaml", "tests", false)
+    );
+
+    for (body, expected) in [
+        ("compose = 'c.yaml'", "service"),
+        ("service = 'tests'", "needs `compose`"),
+        (
+            "compose = '../c.yaml'\nservice = 'tests'",
+            "inside the manifest",
+        ),
+        (
+            "compose = '/c.yaml'\nservice = 'tests'",
+            "inside the manifest",
+        ),
+        ("compose = 'c.yaml'\nservice = ''", "must set `service`"),
+        (
+            "compose = 'c.yaml'\nservice = 'tests'\ncmd = 'x'",
+            "unknown key \"cmd\"",
+        ),
+        (
+            "compose = 'c.yaml'\nservice = 'tests'\nstack = 'x'",
+            "unknown key \"stack\"",
+        ),
+    ] {
+        let error = parse_manifest_toml(&format!("[task.e2e]\n{body}\n"), roots())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{body}: {error}");
+    }
+}

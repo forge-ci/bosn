@@ -100,6 +100,33 @@ impl RegisteredOwnership {
             })
     }
 
+    /// When a Compose project last used one of its named volumes (#931).
+    ///
+    /// Such a volume already carries complete canonical labels, so its record proves no
+    /// ownership and can only make the volume younger or in use.
+    pub(super) fn compose_volume_use(
+        &self,
+        kind: ResourceKind,
+        engine_name: &str,
+        labels: &BTreeMap<String, String>,
+        now: f64,
+    ) -> Option<(f64, bool)> {
+        if kind != ResourceKind::Volume
+            || labels.get(bosn_core::LABEL_REGISTRY) != Some(&self.owner)
+            || !labels.contains_key(bosn_core::compose::LABEL_PROJECT)
+        {
+            return None;
+        }
+        let id = format!("{}{engine_name}", crate::compose_project::VOLUME_RECORD);
+        let resource = self
+            .resources
+            .iter()
+            .find(|resource| resource.kind == kind && resource.id == id)?;
+        let idle = (now - resource.last_used).max(0.0);
+        idle.is_finite()
+            .then(|| (idle, self.protected.contains(&resource.id)))
+    }
+
     /// Prove a setup-labelled object against its registry record, or `None` when it is not one.
     ///
     /// Complete or partial canonical ownership is never reinterpreted: such an object already

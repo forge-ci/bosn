@@ -77,7 +77,10 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
         return Err(Error::Protocol("request frame"));
     }
     let r = decode_task_request(f.payload())?;
-    let changes_admission = matches!(r.operation, 4 | 8 | 9 | 10 | 21 | 22 | 23 | 24 | 39 | 40);
+    let changes_admission = matches!(
+        r.operation,
+        4 | 8 | 9 | 10 | 21 | 22 | 23 | 24 | 39 | 40 | 41
+    );
     let _admission_guard = if changes_admission {
         Some(admission.lock().await)
     } else {
@@ -906,6 +909,7 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
                     Err(error) => ci_error_wire(error.code, error.message),
                 },
             },
+            compose_project::OPERATION => compose_project::submit(&jobs, r).await,
             _ => ReplyWire {
                 code: 2,
                 ..Default::default()
@@ -933,12 +937,13 @@ fn ping_reply(identity: &DaemonIdentity) -> ReplyWire {
 fn decode_task_request(payload: &[u8]) -> Result<Request, Error> {
     let request = Request::decode(payload).map_err(|_| Error::Protocol("request decode"))?;
     if request.operation != 23
+        && request.operation != compose_project::OPERATION
         && (!request.task_args.is_empty()
             || request.task_clean.is_some()
             || request.task_wait.is_some())
     {
         return Err(Error::Protocol(
-            "task arguments require a manifest app task",
+            "task arguments require a manifest app task or compose run",
         ));
     }
     CleanVolumes::from_wire(request.task_clean)?;

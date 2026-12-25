@@ -293,6 +293,11 @@ impl Service {
         {
             daemon_log!("bosn priority: the re-weight pass did not run");
         }
+        let compose_owner = act_owner.clone();
+        async_engine::launch(async move {
+            compose_project::sweep_attached(&DockerEngine::docker(), &compose_owner).await;
+        })
+        .detach();
         let act_image_proofs = act_engine::bundled_engine_manifests()
             .map_err(|error| Error::Io(std::io::Error::other(error.to_string())))?;
         let ep = endpoint(&self.state_dir)?;

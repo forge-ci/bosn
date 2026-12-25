@@ -89,4 +89,4 @@ cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-service --lib -
 # isolated test stack.
 [task.compose-test]
 stack = "test"
-cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-core --test integration --locked -- compose::"
+cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-core --test integration --locked -- compose manifest && soldr cargo test -p bosn-service --lib --bins --locked -- compose protocol_ managed_retention task_args wire"

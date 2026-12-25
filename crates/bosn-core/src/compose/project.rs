@@ -64,10 +64,12 @@ pub struct ProjectIdentity {
 pub enum ProjectImage {
     /// Use this reference, pulling it when absent.
     Reference(String),
-    /// Build it under `tag`.
-    Build { spec: BuildSpec, tag: String },
-    /// The image another service of this project builds.
-    BuiltBy(String),
+    /// Build it under `tag`, as `service` declares; that service need not be in the plan.
+    Build {
+        service: String,
+        spec: BuildSpec,
+        tag: String,
+    },
 }
 
 /// One host-to-container port publication, on loopback unless the file names an address.
@@ -382,22 +384,22 @@ fn plan_service(
 
 /// A service naming the `image` another service builds means that build, not a registry's.
 fn project_image(document: &ComposeDocument, name: &str, key: &str) -> ProjectImage {
-    let spec = &document.services[name];
-    if let Some(build) = &spec.build {
-        return ProjectImage::Build {
-            spec: build.clone(),
-            tag: format!("bosn-compose/{key}-{}:latest", name.to_lowercase()),
-        };
+    let build = |service: &str, spec: &BuildSpec| ProjectImage::Build {
+        service: service.to_owned(),
+        spec: spec.clone(),
+        tag: format!("bosn-compose/{key}-{}:latest", service.to_lowercase()),
+    };
+    let own = &document.services[name];
+    if let Some(spec) = &own.build {
+        return build(name, spec);
     }
-    let reference = spec.image.clone().unwrap_or_default();
-    let builder = document
+    let reference = own.image.clone().unwrap_or_default();
+    document
         .services
         .iter()
-        .find(|(_, other)| other.build.is_some() && other.image.as_ref() == Some(&reference));
-    match builder {
-        Some((builder, _)) => ProjectImage::BuiltBy(builder.clone()),
-        None => ProjectImage::Reference(reference),
-    }
+        .filter(|(_, other)| other.image.as_ref() == Some(&reference))
+        .find_map(|(service, other)| other.build.as_ref().map(|spec| build(service, spec)))
+        .unwrap_or(ProjectImage::Reference(reference))
 }
 
 fn joined_networks(spec: &ServiceSpec) -> BTreeSet<String> {

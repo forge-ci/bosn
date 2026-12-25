@@ -627,7 +627,7 @@ pub(crate) fn decode_reply(v: ReplyWire) -> Result<Reply, Error> {
     }
 }
 
-#[derive(Message)]
+#[derive(Clone, PartialEq, Message)]
 pub(crate) struct Request {
     #[prost(uint32, tag = "1")]
     pub(crate) protocol_version: u32,
@@ -710,6 +710,9 @@ pub(crate) struct Request {
     pub(crate) task_clean: Option<u32>,
     #[prost(bool, optional, tag = "34")]
     pub(crate) task_wait: Option<bool>,
+    /// Operation 41: what to do with a Compose project ([`crate::ComposeAction`]).
+    #[prost(uint32, optional, tag = "35")]
+    pub(crate) compose_action: Option<u32>,
 }
 impl Request {
     pub(crate) fn operation(operation: u32) -> Self {
@@ -748,6 +751,7 @@ impl Request {
             task_args: Vec::new(),
             task_clean: None,
             task_wait: None,
+            compose_action: None,
         }
     }
     /// Stamp the owner of the work this request submits.

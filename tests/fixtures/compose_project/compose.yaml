@@ -1,0 +1,34 @@
+services:
+  tests:
+    image: postgres:17-alpine
+    depends_on:
+      app: {condition: service_healthy}
+      db: {condition: service_healthy}
+    environment: {PGPASSWORD: test-only, EXPECT: "1"}
+    entrypoint: [sh, -c]
+    # Reaches both services by name. The exit status is the caller's when it passes one.
+    command:
+      - |
+        test "$$(psql -h db -U postgres -Atc 'SELECT 1')" = "$$EXPECT"
+        test "$$(nc -w 5 app 8080)" -ge 1
+        echo "both services answered"
+  app:
+    build: ./app
+    environment: {PGPASSWORD: test-only}
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, test, -f, /tmp/ready]
+      interval: 1s
+      retries: 30
+  db:
+    image: postgres:17-alpine
+    environment: {POSTGRES_PASSWORD: test-only}
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      # Over TCP: the image's first-boot server listens only on its socket.
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 1s
+      retries: 60
+volumes:
+  pgdata:

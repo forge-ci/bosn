@@ -349,6 +349,17 @@ Protocol 5 adds optional request tag 34; protocol 4 remains accepted without wai
 Clients refuse wait against older daemons, which would silently ignore the flag.
 The blocked job keeps its owner cancellation and task deadline; status names its container.
 
+## Multi-service Compose projects (#931)
+
+`bosn compose run|up|down` drives Docker objects directly from the pure `ProjectPlan`; never shell
+out to `docker compose`, and never pass Compose text to Docker. Objects are found again only by
+their exact labels (registry, `compose.project`, kind) and removed by ID. `compose.lifetime` on a
+container says whether a daemon start may sweep it (`attached`) or must leave it (`detached`). A
+project holds one runner slot; `down` runs in the control lane. Named volumes are recorded in the
+registry as `compose-volume:<name>`, which only makes retention see their last use. Protocol 6 adds
+operation 41 and optional request tag 35; clients refuse older daemons before submission. See
+[Compose projects](docs/compose-projects.md).
+
 ## Async daemon waits (decided 2026-10-17)
 
 Daemon IPC, startup readiness, handoff, job following and CI following wait on
