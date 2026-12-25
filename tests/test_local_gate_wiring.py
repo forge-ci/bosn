@@ -143,3 +143,14 @@ def test_ci_verifies_with_the_ci_lint_the_gate_runs() -> None:
     )
     assert checkout["with"]["ref"] == pin
     assert pin in (ROOT / "local-gate.toml").read_text(encoding="utf-8")
+
+
+def test_every_build_carries_tokio_unstable() -> None:
+    """Fleet rule RUST-042: Cargo does not merge rustflags sources, so each one
+    this repository sets starts with `--cfg tokio_unstable`."""
+    config = tomllib.loads((ROOT / ".cargo" / "config.toml").read_text(encoding="utf-8"))
+    lead = ["--cfg", "tokio_unstable"]
+    assert config["build"]["rustflags"][:2] == lead
+    for name, table in config.get("target", {}).items():
+        if "rustflags" in table:
+            assert table["rustflags"][:2] == lead, name
