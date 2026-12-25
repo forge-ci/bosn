@@ -74,6 +74,51 @@ impl DockerEngine {
         Ok(inspect_read(result, "docker image inspect"))
     }
 
+    /// Read-only: the full ids of networks carrying one label key.
+    pub fn network_ids_with_label(
+        &self,
+        key: &str,
+        options: RunOptions,
+    ) -> Result<CensusRead, CommandError> {
+        let filter = format!("label={key}");
+        let result = self
+            .with_args([
+                "network",
+                "ls",
+                "-q",
+                "--no-trunc",
+                "--filter",
+                filter.as_str(),
+            ])
+            .capture(options)?;
+        Ok(census_read(result, "docker network ls --filter label"))
+    }
+
+    /// Read-only: detail for specific networks, as one bounded `docker network inspect`.
+    pub fn inspect_networks(
+        &self,
+        ids: &[String],
+        options: RunOptions,
+    ) -> Result<CensusRead, CommandError> {
+        let mut args: Vec<OsString> = vec!["network".into(), "inspect".into()];
+        args.extend(ids.iter().cloned().map(OsString::from));
+        let result = self.with_args(args).capture(options)?;
+        Ok(inspect_read(result, "docker network inspect"))
+    }
+
+    /// Read-only: ids of containers attached to one network, running or stopped.
+    pub fn container_ids_on_network(
+        &self,
+        id: &str,
+        options: RunOptions,
+    ) -> Result<CensusRead, CommandError> {
+        let filter = format!("network={id}");
+        let result = self
+            .with_args(["ps", "-a", "-q", "--no-trunc", "--filter", filter.as_str()])
+            .capture(options)?;
+        Ok(census_read(result, "docker ps -a --filter network"))
+    }
+
     /// Read-only: whether one container is running right now.
     pub fn container_is_running(&self, id: &str, options: RunOptions) -> bool {
         self.with_args(["inspect", "--format", "{{.State.Running}}", id])
@@ -131,6 +176,13 @@ impl DockerEngine {
             .capture(options)?;
         Ok(split_lines(result))
     }
+}
+
+/// Whether one lowercased stderr line says an object does not exist. Docker words a missing
+/// network `network NAME not found`, and every other kind `No such KIND: NAME` (#931).
+pub(crate) fn names_missing_object(line: &str) -> bool {
+    line.contains("no such ")
+        || (line.contains("network ") && line.trim_end().ends_with(" not found"))
 }
 
 /// A read of several named objects. Docker prints the ones it found and names each missing one

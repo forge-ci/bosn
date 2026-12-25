@@ -633,6 +633,11 @@ Every ownership, liveness and pin gate and the re-check (now at the idle floor w
 budget) are unchanged; each early removal logs its reason, and `bosn gc owned` reports
 `eager` counts.
 
+**Owned networks (#931).** A pass also observes Bosn-labelled networks and removes one, after
+containers and before volumes, once it is proven ours, has no attached container (running or
+stopped) and is past the 1 h idle floor (`DEFAULT_NETWORK_TTL`). It holds no data, so an
+unfinished checkout never keeps one. A failed attachment read keeps it.
+
 **Derived signals keep unfinished work (#777).** Workspace-gone requires a present parent
 and two consecutive maintenance observations. Present workspaces qualify for branch-merged
 or family-cap only with an attached HEAD, a clean worktree (including untracked
