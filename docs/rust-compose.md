@@ -8,8 +8,8 @@ process API.
 This means it is not a generic Compose runner. In particular, it does
 not execute Compose, generate an overlay, acquire leases, reconcile resources, inspect build
 contexts, interpolate variables, or treat its digest as a final build-generation digest.
-Those effects remain future daemon-owned work; callers must not bridge this gap by forwarding
-raw YAML or Docker arguments.
+Those effects belong to the daemon, which runs [multi-service projects](compose-projects.md)
+from the typed plan; callers must not bridge this gap by forwarding raw YAML or Docker arguments.
 
 ## Typed source mapping
 
@@ -103,7 +103,8 @@ format. The existing one MiB document limit applies before either parser runs.
 
 This makes `bosn setup plan`, the matching Python `Client.plan_setup`, and MCP setup tools accurate
 for the narrow supported one-service YAML shape. It does not make `bosn compose plan` an apply
-path, and it does not permit a multi-service Compose file to enter setup/engine execution.
+path, and it does not permit a multi-service Compose file to enter setup execution; those run as
+[projects](compose-projects.md).
 
 ## Read-only front doors
 

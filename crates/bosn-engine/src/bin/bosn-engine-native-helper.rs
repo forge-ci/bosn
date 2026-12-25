@@ -34,7 +34,7 @@ fn main() {
             }
             out.flush().expect("flush");
         }
-        Some("short-sleep") => std::thread::sleep(Duration::from_millis(250)),
+        Some("short-sleep") => std::thread::sleep(Duration::from_secs(1)),
         Some("context") => {
             println!(
                 "{}",

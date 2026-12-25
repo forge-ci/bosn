@@ -379,3 +379,81 @@ pub(crate) fn validate_task_arguments(args: &[String]) -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// Operation 41 reuses the task fields: the project directory as workspace, the file as config,
+/// the project name as stack and the service as task name. Any other field is refused.
+pub(crate) fn parse_compose_request_wire(request: Request) -> Result<ComposeJobRequest, Error> {
+    let expected = Request {
+        workspace: request.workspace.clone(),
+        setup_config: request.setup_config.clone(),
+        stack: request.stack.clone(),
+        setup_task_name: request.setup_task_name.clone(),
+        task_args: request.task_args.clone(),
+        compose_action: request.compose_action,
+        setup_deadline_ms: request.setup_deadline_ms,
+        setup_output_limit: request.setup_output_limit,
+        follow_lease_ms: request.follow_lease_ms,
+        client_protocol: request.client_protocol,
+        owner_pid: request.owner_pid,
+        owner_created: request.owner_created.clone(),
+        ..Request::operation(compose_project::OPERATION)
+    };
+    if request != expected {
+        return Err(Error::Protocol("nonsemantic compose fields"));
+    }
+    if request.follow_lease_ms != 0
+        && !(FOLLOW_LEASE_MIN..=FOLLOW_LEASE_MAX)
+            .contains(&Duration::from_millis(request.follow_lease_ms))
+    {
+        return Err(Error::Protocol("invalid compose follow lease"));
+    }
+    let parsed = ComposeJobRequest {
+        directory: PathBuf::from(request.workspace),
+        file: request.setup_config,
+        project: (!request.stack.is_empty()).then_some(request.stack),
+        action: ComposeAction::from_wire(
+            request.compose_action,
+            request.setup_task_name,
+            request.task_args,
+        )?,
+        deadline: Duration::from_millis(request.setup_deadline_ms),
+        output_limit: request.setup_output_limit as usize,
+    };
+    validate_compose_request(&parsed)?;
+    Ok(parsed)
+}
+
+/// What both ends require of a Compose request before any file is read.
+pub(crate) fn validate_compose_request(request: &ComposeJobRequest) -> Result<(), Error> {
+    let directory = request
+        .directory
+        .to_str()
+        .ok_or(Error::Protocol("compose directory is not UTF-8"))?;
+    let deadline_ms = u64::try_from(request.deadline.as_millis())
+        .map_err(|_| Error::Protocol("compose deadline too large"))?;
+    let output_limit = u32::try_from(request.output_limit)
+        .map_err(|_| Error::Protocol("compose output limit too large"))?;
+    validate_manifest_text_and_budget(directory, &request.file, deadline_ms, output_limit)?;
+    if !request.directory.is_absolute()
+        || !safe_manifest_relative_path(&request.file)
+        || request.file.contains('/')
+    {
+        return Err(Error::Protocol(
+            "a compose file is a name inside an absolute directory",
+        ));
+    }
+    if request
+        .project
+        .as_ref()
+        .is_some_and(|name| name.is_empty() || name.len() > 63)
+    {
+        return Err(Error::Protocol("invalid compose project name"));
+    }
+    match &request.action {
+        ComposeAction::Run { service, args } if !service.is_empty() && service.len() <= 128 => {
+            validate_task_arguments(args)
+        }
+        ComposeAction::Run { .. } => Err(Error::Protocol("invalid compose service name")),
+        ComposeAction::Up { .. } | ComposeAction::Down { .. } => Ok(()),
+    }
+}

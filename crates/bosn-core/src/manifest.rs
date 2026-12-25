@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 
 use crate::{Retention, Scope};
 
+mod compose_task;
 mod cpu;
 mod modes;
+pub use compose_task::ComposeTask;
 pub use cpu::CpuRequest;
 pub use modes::{MountMode, OverlayUpper, VolumeMode};
 
@@ -40,6 +42,8 @@ pub struct Manifest {
     pub roots: ManifestRoots,
     pub stacks: BTreeMap<String, Stack>,
     pub tasks: BTreeMap<String, Task>,
+    /// Tasks that run a Compose service rather than a command in a stack (#931).
+    pub compose_tasks: BTreeMap<String, ComposeTask>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Stack {
@@ -214,13 +218,15 @@ pub fn parse_manifest_toml(source: &str, roots: ManifestRoots) -> Result<Manifes
             parse_stack(name, table_value(body, "stack")?)?,
         );
     }
-    if stacks.is_empty() {
-        return err("manifest declares no stacks");
-    }
     let tasks_raw = optional_table(table, "task", "manifest")?;
     let mut tasks = BTreeMap::new();
+    let mut compose_tasks = BTreeMap::new();
     for (name, body) in tasks_raw {
         let body = table_value(body, "task")?;
+        if let Some(task) = compose_task::parse(body, name)? {
+            compose_tasks.insert(name.clone(), task);
+            continue;
+        }
         reject_unknown(
             body,
             &[
@@ -255,6 +261,7 @@ pub fn parse_manifest_toml(source: &str, roots: ManifestRoots) -> Result<Manifes
                 roots: roots.clone(),
                 stacks: stacks.clone(),
                 tasks: BTreeMap::new(),
+                compose_tasks: BTreeMap::new(),
             }
             .default_stack()?
             .name
@@ -280,10 +287,14 @@ pub fn parse_manifest_toml(source: &str, roots: ManifestRoots) -> Result<Manifes
             },
         );
     }
+    if stacks.is_empty() && compose_tasks.is_empty() {
+        return err("manifest declares no stacks");
+    }
     Ok(Manifest {
         roots,
         stacks,
         tasks,
+        compose_tasks,
     })
 }
 

@@ -272,3 +272,31 @@ fn a_recorded_built_image_is_proven_by_its_tag_and_record() {
             .is_none()
     );
 }
+
+#[test]
+fn a_compose_volume_ages_from_its_last_use_not_its_creation() {
+    let name = "bosn-p-demo-0-pg";
+    let mut volume = record(
+        &format!("{}{name}", crate::compose_project::VOLUME_RECORD),
+        ResourceKind::Volume,
+        name,
+        Retention::Warm,
+    );
+    volume.last_used = 1_000.0;
+    let state = state_with(&[volume]);
+    let ownership = RegisteredOwnership::load(state.path()).unwrap();
+    let labels = BTreeMap::from([
+        (
+            bosn_core::LABEL_REGISTRY.to_owned(),
+            ownership.owner.clone(),
+        ),
+        (bosn_core::compose::LABEL_PROJECT.to_owned(), "p".into()),
+    ]);
+    let used =
+        |name, labels| ownership.compose_volume_use(ResourceKind::Volume, name, labels, 1_060.0);
+    assert_eq!(used(name, &labels), Some((60.0, false)));
+    assert_eq!(used("another", &labels), None);
+    let mut foreign = labels.clone();
+    foreign.insert(bosn_core::LABEL_REGISTRY.into(), "someone-else".into());
+    assert_eq!(used(name, &foreign), None);
+}

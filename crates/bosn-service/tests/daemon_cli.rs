@@ -20,13 +20,19 @@ struct DaemonChild {
 
 impl DaemonChild {
     fn start(state: &Path) -> Self {
+        Self::start_with(state, |_| {})
+    }
+
+    fn start_with(state: &Path, configure: impl FnOnce(&mut Command)) -> Self {
         let stderr = tempfile::NamedTempFile::new().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bosn"));
+        // This daemon control increment has no engine work. An
+        // unusable endpoint makes accidental Docker contact fail
+        // loudly instead of becoming an ambient test dependency.
+        command.env("DOCKER_HOST", "tcp://127.0.0.1:1");
+        configure(&mut command);
         Self {
-            child: Command::new(env!("CARGO_BIN_EXE_bosn"))
-                // This daemon control increment has no engine work. An
-                // unusable endpoint makes accidental Docker contact fail
-                // loudly instead of becoming an ambient test dependency.
-                .env("DOCKER_HOST", "tcp://127.0.0.1:1")
+            child: command
                 .args(["daemon", "serve", "--state-dir"])
                 .arg(state)
                 .stdin(Stdio::null())
@@ -96,6 +102,73 @@ fn wait_for_client(daemon: &mut DaemonChild, state: &Path) -> Client {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// A `docker` that never answers the two housekeeping queries: the re-weight pass's `ps -q` and
+/// the Compose sweep's `ps`. It notes each in `called`, then blocks on a pipe nobody writes, so
+/// it costs no CPU. Every other command fails at once, among them the first-run registry probe,
+/// which startup must wait for.
+#[cfg(unix)]
+fn docker_with_hung_housekeeping(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let made = Command::new("mkfifo").arg(dir.join("never")).status();
+    assert!(made.unwrap().success());
+    let docker = dir.join("docker");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in 'ps -q '*|*compose.lifetime*) ;; *) exit 1 ;; esac\necho \"$*\" >> '{0}/called'\nread _ < '{0}/never'\n",
+        dir.display()
+    );
+    std::fs::write(&docker, script).unwrap();
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Re-weighting old containers and sweeping interrupted Compose projects are housekeeping: a
+/// Docker that does not answer must delay neither the socket nor a requested stop. The log
+/// line of the pass giving up is the clock, so a slow machine cannot decide the result.
+#[cfg(unix)]
+#[test]
+fn hung_housekeeping_delays_neither_readiness_nor_stop() {
+    const GAVE_UP: &str = "bosn priority: listing owned containers failed";
+    let root = tempfile::tempdir().unwrap();
+    docker_with_hung_housekeeping(root.path());
+    let state = root.path().join("state");
+    let path = std::env::join_paths(
+        std::iter::once(root.path().to_path_buf())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let mut daemon = DaemonChild::start_with(&state, |command| {
+        command.env("PATH", path);
+    });
+    let client = wait_for_client(&mut daemon, &state);
+    assert!(
+        !daemon.stderr().contains(GAVE_UP),
+        "readiness waited for Docker: {}",
+        daemon.stderr()
+    );
+
+    // Both passes must be waiting on Docker, or the stop below proves nothing.
+    let deadline = Instant::now() + READY_DEADLINE;
+    loop {
+        let called = std::fs::read_to_string(root.path().join("called")).unwrap_or_default();
+        if called.contains("ps -q") && called.contains("compose.lifetime") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "docker was asked only: {called}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let runtime = RuntimeBuilder::multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.run(client.shutdown()).unwrap();
+    assert!(daemon.wait_for_exit().success(), "{}", daemon.stderr());
+    assert!(
+        !daemon.stderr().contains(GAVE_UP),
+        "stop waited for Docker: {}",
+        daemon.stderr()
+    );
 }
 
 #[test]

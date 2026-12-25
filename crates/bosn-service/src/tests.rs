@@ -933,7 +933,7 @@ async fn stopped(server: async_engine::Task<Result<(), Error>>) {
         .expect("service returned error");
 }
 
-async fn wait_for_client(state: &Path) -> Client {
+pub(crate) async fn wait_for_client(state: &Path) -> Client {
     let client = Client::for_state(state).unwrap();
     // Keep the fast 20 ms poll, but give a saturated CI runner time to
     // start the daemon. 600 ms, then 5 s, made unrelated service tests fail

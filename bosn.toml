@@ -85,8 +85,14 @@ cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-service --lib -
 stack = "test"
 cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-service --lib --locked -- ci_stage_timeouts && soldr cargo test -p bosn-service --lib --locked -- ci::lifecycle::tests::native && soldr cargo test -p bosn-service --lib --locked -- restart_marks_unfinished_runs_interrupted_and_keeps_finished_ones && soldr cargo test -p bosn-service --lib --locked -- published_schema_matches_the_types && soldr cargo check -p bosn-service --locked"
 
+# Daemon startup and stop, through the CLI and the Python bindings, and the process primitives
+# under them. The latter build uncached: the cached compile here loses CARGO_BIN_EXE_*.
+[task.daemon-test]
+stack = "test"
+cmd = "soldr toolchain ensure --json && soldr --no-cache cargo test -p bosn-engine --test native_process --locked --features native-test-helper && soldr cargo test -p bosn-service --test integration --locked -- daemon_cli && PYO3_PYTHON=$(command -v python3) soldr cargo test -p bosn-python --lib --locked --features embedded-python-tests"
+
 # Compose planning and the multi-service project path (#931); reuses the
 # isolated test stack.
 [task.compose-test]
 stack = "test"
-cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-core --test integration --locked -- compose::"
+cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-core --test integration --locked -- compose manifest && soldr cargo test -p bosn-service --lib --bins --locked -- compose protocol_ managed_retention task_args wire"

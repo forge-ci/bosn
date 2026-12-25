@@ -41,9 +41,9 @@ const UNIT_START_RETRY: Duration = Duration::from_secs(5);
 pub const FOLLOW_LEASE: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Exit status for a Bosn-side failure (as opposed to the task's own status).
-const EXIT_BOSN_FAILURE: i32 = 1;
-const EXIT_USAGE: i32 = 2;
-const EXIT_INTERRUPTED: i32 = 130;
+pub(crate) const EXIT_BOSN_FAILURE: i32 = 1;
+pub(crate) const EXIT_USAGE: i32 = 2;
+pub(crate) const EXIT_INTERRUPTED: i32 = 130;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct RunArguments {
@@ -273,9 +273,10 @@ pub fn resolve_stack(
 /// The task's own exit status, recovered from the daemon's stable failure
 /// text (`SetupTaskError::TaskFailed` / the guest SSH equivalent).
 pub fn task_exit_code(error: &str) -> Option<i32> {
-    const MARKERS: [&str; 2] = [
+    const MARKERS: [&str; 3] = [
         "declared setup task exited with ",
         "declared manifest guest task exited with ",
+        "compose service exited with ",
     ];
     MARKERS.iter().find_map(|marker| {
         let rest = &error[error.find(marker)? + marker.len()..];
@@ -299,6 +300,9 @@ fn execute(arguments: RunArguments) -> Result<i32, String> {
     let (workspace, manifest) = manifest_location(&manifest_path)?;
     let manifest_text = std::fs::read_to_string(workspace.join(&manifest))
         .map_err(|_| "manifest is not a readable UTF-8 file".to_owned())?;
+    if let Some(submission) = crate::compose::task(&manifest_text, &workspace, &arguments)? {
+        return crate::compose::submit_and_follow(submission);
+    }
     let stack = resolve_stack(
         &manifest_text,
         &workspace,
@@ -656,7 +660,7 @@ pub fn queued_notice(job: u64, state_dir: &Path) -> String {
 /// stderr); daemon progress lines go to stderr. Ctrl-C or a termination
 /// request cancels the job, which stops its container work, and a second one
 /// exits at once (the daemon cancels the jobs of a client that is gone).
-fn follow_job(
+pub(crate) fn follow_job(
     runtime: &Runtime,
     client: &Client,
     state_dir: &Path,
@@ -986,5 +990,5 @@ use start::{wait_for_started_daemon, wait_for_unit_daemon};
 mod start_tests;
 
 #[path = "run_task_args.rs"]
-mod task_args;
+pub(crate) mod task_args;
 use task_args::validate_task_args;

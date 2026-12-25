@@ -100,6 +100,13 @@ impl Authority {
                 .is_some_and(|registry| self.abandoned.contains(registry))
         {
             labels.insert(bosn_core::LABEL_REGISTRY.to_owned(), ours.to_owned());
+        } else if let Some((idle, protected)) = self
+            .ownership
+            .as_ref()
+            .and_then(|ownership| ownership.compose_volume_use(kind, name, &labels, now_seconds()))
+        {
+            age = age.min(idle);
+            in_use |= protected;
         }
         Proven {
             labels,

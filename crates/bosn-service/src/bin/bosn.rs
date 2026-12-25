@@ -44,6 +44,8 @@ mod capacity;
 mod capacity_daemon;
 #[path = "bosn/ci.rs"]
 mod ci;
+#[path = "bosn/compose.rs"]
+mod compose;
 #[path = "bosn/daemon.rs"]
 mod daemon;
 #[path = "bosn/daemon_exe.rs"]
@@ -141,6 +143,9 @@ fn main() {
 fn run_compose(mut arguments: impl Iterator<Item = std::ffi::OsString>) {
     match arguments.next().as_deref() {
         Some(command) if command == "plan" => run_compose_plan(arguments),
+        Some(command) if command == "run" => compose::run(compose::Verb::Run, arguments),
+        Some(command) if command == "up" => compose::run(compose::Verb::Up, arguments),
+        Some(command) if command == "down" => compose::run(compose::Verb::Down, arguments),
         _ => usage(),
     }
 }
@@ -245,6 +250,7 @@ fn usage() -> ! {
         "   or: bosn registry reconcile-v4 preview --state-dir STATE_DIR [--json]\n   or: bosn registry reconcile-v4 apply --state-dir STATE_DIR --apply --yes [--json]"
     );
     eprintln!("   or: bosn compose plan --file COMPOSE_YAML [--json]");
+    eprintln!("   or: {}", compose::USAGE.trim_start_matches("usage: "));
     eprintln!(
         "   or: bosn setup plan --state-dir STATE_DIR --workspace WORKSPACE --config LOCATOR (--refresh | --offline) [--json]"
     );

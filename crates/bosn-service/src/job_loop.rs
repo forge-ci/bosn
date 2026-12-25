@@ -380,13 +380,13 @@ pub(crate) async fn job_actor(
                     registry.clone(),
                 );
             }
-            JobCommand::SubmitManifestAppTask {
+            JobCommand::SubmitFollowed {
                 request,
                 follow_lease,
                 owner,
                 reply,
             } => {
-                let result = admit_manifest_task(&mut jobs, &mut requests, request);
+                let result = admit_followed(&mut jobs, &mut requests, request);
                 // Only the submission that created the job sets its lease: a
                 // follower joining another caller's unleased job must not make
                 // that job depend on this follower staying alive.
@@ -540,16 +540,7 @@ pub(crate) async fn job_actor(
                     }
                     Err(error) => {
                         let error = bounded_log_line(&error);
-                        let operation = match kind {
-                            SetupJobKind::Prepare => "setup prepare",
-                            SetupJobKind::Task => "setup task",
-                            SetupJobKind::AppTask => "setup app task",
-                            SetupJobKind::Ensure => "setup ensure",
-                            SetupJobKind::ManifestEnsure => "manifest ensure",
-                            SetupJobKind::ManifestConverge => "manifest converge",
-                            SetupJobKind::ManifestAppTask => "manifest app task",
-                        };
-                        let _ = jobs.log(id, format!("{operation} failed: {error}"));
+                        let _ = jobs.log(id, format!("{} failed: {error}", kind.operation()));
                         let _ = jobs.settle_with_error(id, false, Some(error));
                     }
                 }
@@ -679,24 +670,18 @@ pub(crate) fn launch_started_setup_jobs(
         let ensure_executor = Arc::clone(&executors.ensure);
         let manifest_ensure_executor = Arc::clone(&executors.manifest_ensure);
         let manifest_app_task_executor = Arc::clone(&executors.manifest_app_task);
-        let run = match (&request, &executors.runners) {
-            (SetupJobRequest::ManifestAppTask(request), Some(runners)) => {
+        let run = request.runner_names().zip(executors.runners.as_ref()).map(
+            |((workspace, stack, task), runners)| {
                 let slot = jobs.job(id).ok().and_then(|job| job.slot);
-                let (record, activity) = runners.begin(
-                    id,
-                    &request.workspace.to_string_lossy(),
-                    &request.stack,
-                    &request.task_name,
-                    slot,
-                );
-                Some(RunContext {
+                let (record, activity) =
+                    runners.begin(id, &workspace.to_string_lossy(), stack, task, slot);
+                RunContext {
                     runners: Arc::clone(runners),
                     record,
                     activity,
-                })
-            }
-            _ => None,
-        };
+                }
+            },
+        );
         let manifest_session_recorder = ActorManifestAppTaskSessionRecorder {
             jobs: sender.clone(),
             actor: registry.clone(),
@@ -705,21 +690,17 @@ pub(crate) fn launch_started_setup_jobs(
         };
         let manifest_registry = registry.clone();
         let state_dir = executors.state_dir.clone();
+        let compose_runners = executors.runners.clone();
         tasks.spawn(async move {
             let (text_logs, mut log_receiver) = async_engine::channel(SETUP_PREPARE_EVENT_QUEUE);
             let logs = if let Some(state_dir) = state_dir {
-                let task = match &request {
-                    SetupJobRequest::Prepare(_) => "setup-prepare",
-                    SetupJobRequest::Task(request) => &request.task_name,
-                    SetupJobRequest::AppTask(request) => &request.task_name,
-                    SetupJobRequest::Ensure(_) => "setup-ensure",
-                    SetupJobRequest::ManifestEnsure(_) => "manifest-ensure",
-                    SetupJobRequest::ManifestConverge(_) => "manifest-converge",
-                    SetupJobRequest::ManifestAppTask(request) => &request.task_name,
-                };
-                let raw =
-                    crate::raw_run_log::create_job_log(&state_dir, id, task, ci::wire::new_uuid())
-                        .await;
+                let raw = crate::raw_run_log::create_job_log(
+                    &state_dir,
+                    id,
+                    request.log_name(),
+                    ci::wire::new_uuid(),
+                )
+                .await;
                 match raw {
                     Ok(raw) => {
                         let path = raw.root().display().to_string();
@@ -728,19 +709,10 @@ pub(crate) fn launch_started_setup_jobs(
                         sink
                     }
                     Err(error) => {
-                        let kind = match request {
-                            SetupJobRequest::Prepare(_) => SetupJobKind::Prepare,
-                            SetupJobRequest::Task(_) => SetupJobKind::Task,
-                            SetupJobRequest::AppTask(_) => SetupJobKind::AppTask,
-                            SetupJobRequest::Ensure(_) => SetupJobKind::Ensure,
-                            SetupJobRequest::ManifestEnsure(_) => SetupJobKind::ManifestEnsure,
-                            SetupJobRequest::ManifestConverge(_) => SetupJobKind::ManifestConverge,
-                            SetupJobRequest::ManifestAppTask(_) => SetupJobKind::ManifestAppTask,
-                        };
                         let _ = task_sender
                             .send(JobCommand::Completed {
                                 id,
-                                kind,
+                                kind: request.kind(),
                                 result: Err(format!("could not create raw run log: {error}")),
                             })
                             .await;
@@ -871,6 +843,17 @@ pub(crate) fn launch_started_setup_jobs(
                     manifest_app_task_executor
                         .execute(request, &token, &logs, &manifest_session_recorder)
                         .await,
+                )),
+                SetupJobRequest::Compose(request) => Some((
+                    SetupJobKind::Compose,
+                    compose_project::run_job(
+                        request,
+                        &manifest_registry,
+                        compose_runners.as_deref(),
+                        &token,
+                        &logs,
+                    )
+                    .await,
                 )),
             };
             let state = if token.is_cancelled() {

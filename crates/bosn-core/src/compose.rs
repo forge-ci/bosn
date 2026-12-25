@@ -23,6 +23,8 @@ use literal::*;
 use yaml::*;
 mod translate;
 pub use translate::*;
+mod project;
+pub use project::*;
 
 pub const COMPOSE_PLAN_VERSION: u32 = 1;
 

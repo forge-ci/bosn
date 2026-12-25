@@ -1,4 +1,4 @@
-pub(super) fn collect_args(
+pub(crate) fn collect_args(
     arguments: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<Vec<String>, String> {
     arguments
@@ -63,7 +63,7 @@ pub(super) fn set_switch(
     Ok(true)
 }
 
-pub(super) fn utf8_value(flag: &str, value: &std::ffi::OsStr) -> Result<String, String> {
+pub(crate) fn utf8_value(flag: &str, value: &std::ffi::OsStr) -> Result<String, String> {
     value
         .to_os_string()
         .into_string()
@@ -138,12 +138,12 @@ pub(super) fn report_wait(status: &bosn_service::JobStatus, reported: &mut Optio
     }
 }
 
-pub(super) fn flag_text(flag: std::ffi::OsString) -> Result<String, String> {
+pub(crate) fn flag_text(flag: std::ffi::OsString) -> Result<String, String> {
     flag.into_string()
         .map_err(|_| "arguments must be UTF-8".to_owned())
 }
 
-pub(super) fn next_value(
+pub(crate) fn next_value(
     arguments: &mut impl Iterator<Item = std::ffi::OsString>,
     flag: &str,
 ) -> Result<std::ffi::OsString, String> {
