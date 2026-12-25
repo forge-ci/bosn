@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-CI_LINT = "git+https://github.com/forge-ci/ci.yml@8774959be58a4cc1cd1c1dd006616a50103ff8ba"
+CI_LINT = "git+https://github.com/forge-ci/ci.yml@ac7e6e6bf3c631a54578aad287584611188fd0be"
 ROOT = Path(__file__).resolve().parent.parent
 
 
