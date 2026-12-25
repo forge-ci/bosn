@@ -950,7 +950,7 @@ async fn submit_manifest_task(
     r: Request,
     owner: Option<ClientOwner>,
 ) -> Result<u64, Error> {
-    jobs.submit_manifest_app_task(
+    jobs.submit_followed(
         ManifestAppTaskJobRequest {
             clean: CleanVolumes::from_wire(r.task_clean)?,
             wait: r.task_wait.unwrap_or(false),

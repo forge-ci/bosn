@@ -345,7 +345,17 @@ pub(crate) fn manifest_task_key(request: &ManifestAppTaskJobRequest) -> String {
     }
 }
 
-pub(crate) fn admit_manifest_task(
+pub(crate) fn admit_followed(
+    jobs: &mut Jobs,
+    requests: &mut BTreeMap<u64, SetupJobRequest>,
+    request: FollowedRequest,
+) -> Result<(u64, bool), Error> {
+    match request {
+        FollowedRequest::Task(request) => admit_manifest_task(jobs, requests, request),
+    }
+}
+
+fn admit_manifest_task(
     jobs: &mut Jobs,
     requests: &mut BTreeMap<u64, SetupJobRequest>,
     request: ManifestAppTaskJobRequest,

@@ -53,8 +53,9 @@ pub(crate) enum JobCommand {
         request: ManifestConvergeJobRequest,
         reply: async_engine::OneshotSender<Result<u64, Error>>,
     },
-    SubmitManifestAppTask {
-        request: ManifestAppTaskJobRequest,
+    /// Work a client may follow to its end and own while it does.
+    SubmitFollowed {
+        request: FollowedRequest,
         /// Cancel the job once no status/log poll arrives for this long
         /// (#357). `None` keeps the job running to its deadline.
         follow_lease: Option<Duration>,
@@ -120,6 +121,21 @@ pub(crate) enum SetupJobKind {
     ManifestEnsure,
     ManifestConverge,
     ManifestAppTask,
+}
+
+impl SetupJobKind {
+    /// The operation's name in a failure line.
+    pub(crate) fn operation(self) -> &'static str {
+        match self {
+            Self::Prepare => "setup prepare",
+            Self::Task => "setup task",
+            Self::AppTask => "setup app task",
+            Self::Ensure => "setup ensure",
+            Self::ManifestEnsure => "manifest ensure",
+            Self::ManifestConverge => "manifest converge",
+            Self::ManifestAppTask => "manifest app task",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -188,6 +204,54 @@ pub(crate) enum SetupJobRequest {
     ManifestEnsure(ManifestEnsureJobRequest),
     ManifestConverge(ManifestConvergeJobRequest),
     ManifestAppTask(ManifestAppTaskJobRequest),
+}
+
+impl SetupJobRequest {
+    pub(crate) fn kind(&self) -> SetupJobKind {
+        match self {
+            Self::Prepare(_) => SetupJobKind::Prepare,
+            Self::Task(_) => SetupJobKind::Task,
+            Self::AppTask(_) => SetupJobKind::AppTask,
+            Self::Ensure(_) => SetupJobKind::Ensure,
+            Self::ManifestEnsure(_) => SetupJobKind::ManifestEnsure,
+            Self::ManifestConverge(_) => SetupJobKind::ManifestConverge,
+            Self::ManifestAppTask(_) => SetupJobKind::ManifestAppTask,
+        }
+    }
+
+    /// The name its raw run log is kept under.
+    pub(crate) fn log_name(&self) -> &str {
+        match self {
+            Self::Prepare(_) => "setup-prepare",
+            Self::Task(request) => &request.task_name,
+            Self::AppTask(request) => &request.task_name,
+            Self::Ensure(_) => "setup-ensure",
+            Self::ManifestEnsure(_) => "manifest-ensure",
+            Self::ManifestConverge(_) => "manifest-converge",
+            Self::ManifestAppTask(request) => &request.task_name,
+        }
+    }
+
+    /// Workspace, stack and task of work that holds a runner slot (#358).
+    pub(crate) fn runner_names(&self) -> Option<(&Path, &str, &str)> {
+        match self {
+            Self::ManifestAppTask(request) => {
+                Some((&request.workspace, &request.stack, &request.task_name))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Work submitted with a follow lease and an owner.
+pub(crate) enum FollowedRequest {
+    Task(ManifestAppTaskJobRequest),
+}
+
+impl From<ManifestAppTaskJobRequest> for FollowedRequest {
+    fn from(request: ManifestAppTaskJobRequest) -> Self {
+        Self::Task(request)
+    }
 }
 
 #[derive(Clone)]
@@ -327,16 +391,16 @@ impl JobActor {
             .map_err(|_| Error::ActorClosed)?;
         wait.await.map_err(|_| Error::ActorClosed)?
     }
-    pub(crate) async fn submit_manifest_app_task(
+    pub(crate) async fn submit_followed(
         &self,
-        request: ManifestAppTaskJobRequest,
+        request: impl Into<FollowedRequest>,
         follow_lease: Option<Duration>,
         owner: Option<ClientOwner>,
     ) -> Result<u64, Error> {
         let (reply, wait) = async_engine::oneshot_channel();
         self.sender
-            .send(JobCommand::SubmitManifestAppTask {
-                request,
+            .send(JobCommand::SubmitFollowed {
+                request: request.into(),
                 follow_lease,
                 owner,
                 reply,
