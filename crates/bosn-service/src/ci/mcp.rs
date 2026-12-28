@@ -5,8 +5,13 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value};
+
+#[path = "mcp_schemas.rs"]
+mod schemas;
+#[cfg(test)]
+use schemas::run_schema;
 
 use super::{
     LogsQuery, SubmitOptions,
@@ -349,6 +354,13 @@ pub fn call(
     Some(result)
 }
 
+#[derive(Serialize)]
+struct WaitReply<'a> {
+    #[serde(flatten)]
+    view: &'a RunView,
+    finished: bool,
+}
+
 /// Poll until the run is done or the deadline passes; returns the summary
 /// with `finished` telling which.
 fn wait(backend: &mut dyn CiBackend, run: String, deadline: Duration) -> Result<Value, String> {
@@ -357,142 +369,28 @@ fn wait(backend: &mut dyn CiBackend, run: String, deadline: Duration) -> Result<
         let view = backend.ci_show(run.clone(), false).map_err(daemon)?;
         let finished = view.record.state == RunState::Done;
         if finished || started.elapsed() >= deadline {
-            let mut value = bounded(&view)?;
-            if let Some(map) = value.as_object_mut() {
-                map.insert("finished".into(), json!(finished));
+            let reply = WaitReply {
+                view: &view,
+                finished,
+            };
+            let text =
+                serde_json::to_string(&reply).map_err(|_| "could not encode reply".to_owned())?;
+            if text.len() > MAX_TOOL_RESPONSE_BYTES {
+                return Err(format!(
+                    "reply is {} bytes, over the {MAX_TOOL_RESPONSE_BYTES}-byte tool limit; \
+                     ask for less (no tree, a smaller page or tail)",
+                    text.len()
+                ));
             }
-            return Ok(value);
+            return serde_json::from_str(&text).map_err(|_| "could not encode reply".into());
         }
         std::thread::sleep(WAIT_POLL);
     }
 }
 
-const DETACH_DESCRIPTION: &str = "Let the run outlive this MCP server. By default the daemon cancels it, removing its containers, once the server exits.";
-
-fn run_schema() -> Value {
-    json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["workspace"],
-        "properties": {
-            "workspace": {"type": "string", "description": "Absolute path of the Git checkout root."},
-            "workflow": {"type": "string", "description": "Workflow file (default: .github/workflows/ci.yml, else the only workflow)."},
-            "job": {"type": "string"},
-            "provider": {"enum": ["github", "gitlab"]},
-            "trigger": {"enum": ["pr", "push", "release", "workflow_dispatch", "workflow_call"], "description": "workflow_dispatch and workflow_call take inputs."},
-            "mode": {"enum": ["minimal", "test", "full"]},
-            "pr_number": {"type": "integer", "minimum": 1},
-            "pr_title": {"type": "string", "maxLength": 4096, "description": "Synthetic PR title (trigger pr only); recorded in run identity."},
-            "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 43200},
-            "github_token": {"type": "boolean", "description": "Pass the daemon-owned github_token to the workflow."},
-            "github_proxy": {"type": "boolean", "description": "Give jobs a per-run stand-in GITHUB_TOKEN that the daemon swaps for the host's gh credential on allowlisted api.github.com calls; the real token never enters a container."},
-            "github_writes": {"type": "string", "enum": ["off", "dry-run", "on"], "description": "With github_proxy: allowlisted writes (Actions cache deletes) are refused (off, the default), logged and answered without being sent (dry-run), or sent (on)."},
-            "inputs": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Workflow inputs (trigger workflow_dispatch or workflow_call)."},
-            "matrix": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Run only the matrix legs whose key has this value (act --matrix K:V)."},
-            "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Extra job environment (act --env K=V); never a secret."},
-            "detach": {"type": "boolean", "description": DETACH_DESCRIPTION}
-        }
-    })
-}
-
-fn run_ref_schema(extra: Value) -> Value {
-    let mut properties =
-        json!({"run": {"type": "string", "description": "Run ID from bosn_ci_run."}});
-    if let (Some(map), Some(extra)) = (properties.as_object_mut(), extra.as_object()) {
-        map.extend(extra.clone());
-    }
-    json!({"type": "object", "additionalProperties": false, "required": ["run"], "properties": properties})
-}
-
-fn annotations(read_only: bool, destructive: bool) -> Value {
-    json!({"readOnlyHint": read_only, "destructiveHint": destructive, "idempotentHint": read_only, "openWorldHint": false})
-}
-
 /// The CI tool descriptors for `tools/list`.
 pub fn tools() -> Vec<Value> {
-    vec![
-        json!({
-            "name": "bosn_ci_plan",
-            "description": "Show what bosn_ci_run would execute for a checkout (provider, workflow, event payload, SHA, dirty), without copying anything or contacting the daemon.",
-            "inputSchema": run_schema(),
-            "annotations": annotations(true, false),
-        }),
-        json!({
-            "name": "bosn_ci_run",
-            "description": "Snapshot the checkout (uncommitted work included) and queue a local CI run on a daemon-owned isolated engine. Returns the run ID at once; identical submissions share one run. The run lives only as long as this MCP server (the daemon cancels it when the server exits) unless `detach` is true. Follow with bosn_ci_wait / bosn_ci_logs / bosn_ci_report.",
-            "inputSchema": run_schema(),
-            "annotations": annotations(false, false),
-        }),
-        json!({
-            "name": "bosn_ci_status",
-            "description": "Read one run's state, conclusion and exit code (0 success, 1 failure/error, 2 cancelled/timed out, 3 refused/incomplete). `tree: true` adds the stage/job/step tree.",
-            "inputSchema": run_ref_schema(json!({"tree": {"type": "boolean"}})),
-            "annotations": annotations(true, false),
-        }),
-        json!({
-            "name": "bosn_ci_list",
-            "description": "List recent runs (newest first, at most 50) with runner status.",
-            "inputSchema": {"type": "object", "additionalProperties": false, "properties": {
-                "workspace": {"type": "string"},
-                "state": {"enum": ["queued", "running", "done"]},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 50}
-            }},
-            "annotations": annotations(true, false),
-        }),
-        json!({
-            "name": "bosn_ci_logs",
-            "description": "Read one bounded page of a run's log records after `since_seq` (each record exactly once across pages). Filter by `job` and `section` (`<stage>:<step id>` from bosn_ci_report). Continue with the returned `next_seq` while `more` is true.",
-            "inputSchema": run_ref_schema(json!({
-                "job": {"type": "string"},
-                "section": {"type": "string"},
-                "since_seq": {"type": "integer", "minimum": 0},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 5000},
-                "max_bytes": {"type": "integer", "minimum": 1024, "maximum": MAX_LOG_PAGE_BYTES}
-            })),
-            "annotations": annotations(true, false),
-        }),
-        json!({
-            "name": "bosn_ci_wait",
-            "description": "Wait up to `deadline_ms` (at most 10 minutes) for a run to finish; returns its summary with `finished`. Call again to keep waiting.",
-            "inputSchema": {"type": "object", "additionalProperties": false, "required": ["run", "deadline_ms"], "properties": {
-                "run": {"type": "string"},
-                "deadline_ms": {"type": "integer", "minimum": 0, "maximum": 600000}
-            }},
-            "annotations": annotations(true, false),
-        }),
-        json!({
-            "name": "bosn_ci_cancel",
-            "description": "Cancel a queued or running run. Its engine is removed and the run ends `cancelled`.",
-            "inputSchema": run_ref_schema(json!({})),
-            "annotations": annotations(false, true),
-        }),
-        json!({
-            "name": "bosn_ci_retry",
-            "description": "Run a finished run again from its frozen source snapshot (the same commit and uncommitted work), optionally only one `job`. Returns the new run, which records `retry_of`.",
-            "inputSchema": run_ref_schema(json!({
-                "job": {"type": "string", "description": "Job ID to rerun alone (from bosn_ci_report)."},
-                "detach": {"type": "boolean", "description": DETACH_DESCRIPTION}
-            })),
-            "annotations": annotations(false, false),
-        }),
-        json!({
-            "name": "bosn_ci_report",
-            "description": "The agent failure summary: conclusion, exit code, the first failing job and step with only that step's last lines, skipped and unsupported jobs listed separately, and remote-only jobs (GATE-012: only GitHub can run them; never a failure) with their reasons. Never reports success for partial coverage.",
-            "inputSchema": run_ref_schema(json!({"tail": {"type": "integer", "minimum": 1, "maximum": MAX_REPORT_TAIL}})),
-            "annotations": annotations(true, false),
-        }),
-        json!({
-            "name": "bosn_ci_runners",
-            "description": "Runner management: list; drain/resume (stop or restart taking new runs); set_limit (live concurrency limit); prune_cache (finished runs by age/size); cache_usage (size of the machine-wide cache volume); clear_cache (remove that volume; refused while a run executes).",
-            "inputSchema": {"type": "object", "additionalProperties": false, "required": ["action"], "properties": {
-                "action": {"enum": ["list", "drain", "resume", "set_limit", "prune_cache", "cache_usage", "clear_cache"]},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 256},
-                "older_than_secs": {"type": "integer", "minimum": 0},
-                "max_bytes": {"type": "integer", "minimum": 0}
-            }},
-            "annotations": annotations(false, true),
-        }),
-    ]
+    schemas::tools()
 }
 
 #[cfg(test)]
@@ -502,6 +400,7 @@ mod tests {
         CancelReply, DispatcherHealth, ListReply, LogsReply, RunReport, RunnerStatus, RunnersReply,
         SubmitReply, model::LogRecord,
     };
+    use serde_json::json;
 
     /// A daemon double serving a fixed log of 1000 large records.
     #[derive(Default)]

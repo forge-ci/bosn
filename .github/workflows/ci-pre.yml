@@ -32,9 +32,33 @@ env:
   PR_CACHE_TAG: ${{ github.event_name == 'pull_request' && format('-pr-{0}', github.event.pull_request.number) || '' }}
 
 jobs:
+  plan:
+    name: Plan ci-pre
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      publish_attestations: ${{ steps.decide.outputs.publish_attestations }}
+    steps:
+      - name: Decide attestation publication
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          publish=false
+          if [[ "$EVENT_NAME" == "pull_request" && "$HEAD_REPO" == "$REPOSITORY" ]]; then
+            publish=true
+          elif [[ "$EVENT_NAME" == "push" && "$REF" == "refs/heads/main" ]]; then
+            publish=true
+          fi
+          echo "publish_attestations=$publish" >> "$GITHUB_OUTPUT"
+
   attestations:
     name: Publish ci-attestations
-    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    needs: [plan]
+    if: ${{ needs.plan.outputs.publish_attestations == 'true' }}
     # Uses actions/cache/save (not on the forge-quick allowlist), so stay on
     # hosted ubuntu-24.04 instead of consuming a Dell Rust pool slot (CMP-06).
     runs-on: ubuntu-24.04

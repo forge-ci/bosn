@@ -59,7 +59,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit_sha || github.event.pull_request.head.sha || github.sha }}
-          sparse-checkout: ci/cancel_superseded.py
+          sparse-checkout: |
+            ci/cancel_superseded.py
+            ci/_env.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Cancel
@@ -106,9 +108,25 @@ jobs:
           path: .ci-lint
           persist-credentials: false
           sparse-checkout: ci_lint
+      - name: Decide Dell pool probe
+        id: pool-gate
+        env:
+          POOL_LABELS: ${{ vars.FORGE_POOL_LABELS }}
+          POOL_MODE: ${{ vars.FORGE_POOL_MODE }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          check=false
+          if [[ -n "$POOL_LABELS" && "$POOL_MODE" != "hosted" && "$EVENT_NAME" != "pull_request_target" ]]; then
+            if [[ "$EVENT_NAME" != "pull_request" || "$HEAD_REPO" == "$REPOSITORY" ]]; then
+              check=true
+            fi
+          fi
+          echo "check=$check" >> "$GITHUB_OUTPUT"
       - name: Check Signal for a Dell pool outage
         id: signal
-        if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ steps.pool-gate.outputs.check == 'true' }}
         env:
           FLEET_ORG: ${{ github.repository_owner }}
           FLEET_LABELS: ${{ vars.FORGE_POOL_LABELS }}
@@ -763,7 +781,7 @@ jobs:
   # it by path (select-tier's `widget`); `ci-widget` forces it. Required check.
   widget:
     name: Desktop widget (Linux, WebKitGTK)
-    if: ${{ !cancelled() && (needs.select-tier.outputs.widget == 'true' || contains(github.event.pull_request.labels.*.name, 'ci-widget')) }}
+    if: ${{ !cancelled() && needs.select-tier.outputs.widget == 'true' }}
     needs: [select-tier, verify]
     runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     steps:
@@ -883,7 +901,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit_sha || github.event.pull_request.head.sha || github.sha }}
-          sparse-checkout: ci/ci_summary.py
+          sparse-checkout: |
+            ci/ci_summary.py
+            ci/_env.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Fail on any unsuccessful job in this run attempt

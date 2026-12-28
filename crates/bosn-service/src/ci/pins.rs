@@ -80,6 +80,34 @@ pub fn runner_pin(images_dir: &str) -> RunnerPin {
     }
 }
 
+/// Supported engine CPU architectures (STR-02).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EngineArch {
+    X86_64,
+    Unsupported,
+}
+
+impl EngineArch {
+    /// Host process architecture parsed once into the closed enum.
+    #[must_use]
+    pub const fn current() -> Self {
+        if cfg!(target_arch = "x86_64") {
+            Self::X86_64
+        } else {
+            Self::Unsupported
+        }
+    }
+
+    /// Parse an architecture spelling from external metadata or tests.
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "x86_64" | "amd64" => Self::X86_64,
+            _ => Self::Unsupported,
+        }
+    }
+}
+
 /// One pinned act release for an engine architecture.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ActArtifact {
@@ -90,11 +118,11 @@ pub struct ActArtifact {
     pub binary_sha256: &'static str,
 }
 
-/// The pinned act release for the engine's architecture. The engine image
-/// is linux/amd64, so only the x86_64 build can run in it.
-pub fn act_artifact(architecture: &str) -> Option<ActArtifact> {
-    match architecture {
-        "x86_64" | "amd64" => Some(ActArtifact {
+/// The pinned act release for a typed engine architecture.
+#[must_use]
+pub fn act_artifact_for_arch(arch: EngineArch) -> Option<ActArtifact> {
+    match arch {
+        EngineArch::X86_64 => Some(ActArtifact {
             // act2, zackees' fork of nektos/act (forge-ci/ci.yml ACT-002):
             // GitHub-parity RUNNER_ENVIRONMENT, an init in hosted-runner job
             // containers, --workflow-overlay (#424), and ordinary hosted
@@ -145,14 +173,26 @@ pub fn act_artifact(architecture: &str) -> Option<ActArtifact> {
             sha256: "612835ba10d51323aaff31c02c276c2dba09567e6b56b59aa214b53d88eec227",
             binary_sha256: "8de107f6485aaf82683c96dca1ca17671bd02ff11d27d32672a0fdaae4057825",
         }),
-        _ => None,
+        EngineArch::Unsupported => None,
     }
+}
+
+/// The pinned act release for the current host architecture.
+#[must_use]
+pub fn host_act_artifact() -> Option<ActArtifact> {
+    act_artifact_for_arch(EngineArch::current())
+}
+
+/// The pinned act release for the engine's architecture string. The engine
+/// image is linux/amd64, so only the x86_64 build can run in it.
+pub fn act_artifact(architecture: &str) -> Option<ActArtifact> {
+    act_artifact_for_arch(EngineArch::parse(architecture))
 }
 
 /// The daemon's effective execution pins, using the existing shared contract.
 /// Unsupported hosts advertise no profile rather than promising an engine.
 pub(crate) fn execution_pins() -> Option<bosn_core::act::ActPins> {
-    let act = act_artifact(std::env::consts::ARCH)?;
+    let act = host_act_artifact()?;
     Some(bosn_core::act::ActPins {
         interface_schema: bosn_core::act::ACT_ADAPTER_SCHEMA,
         act_version: ACT_VERSION.into(),

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
 import re
 import secrets
@@ -24,9 +23,15 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypeAlias
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _env as env
+from _env import EnvKey
 
 DEFAULT_SAMPLES = 7
 MAX_SAMPLES = 30
@@ -40,16 +45,133 @@ class MeasurementError(RuntimeError):
     """A deliberately redacted measurement failure."""
 
 
+class MetricStatus(Enum):
+    MEASURED = "measured"
+    UNSUPPORTED = "unsupported"
+
+
+class JobState(Enum):
+    SUCCEEDED = "Succeeded"
+    FAILED = "Failed"
+    CANCELLED = "Cancelled"
+    SUPERSEDED = "Superseded"
+    OTHER = "other"
+
+
+def _parse_job_state(raw: object) -> JobState:  # stringly: edge
+    if not isinstance(raw, str):
+        return JobState.OTHER
+    for member in JobState:
+        if member.value == raw:
+            return member
+    return JobState.OTHER
+
+
+@dataclass(frozen=True)
+class LatencyMetric:
+    samples: tuple[float, ...]
+    median: float
+    unit: str = "ms"
+
+    def to_wire(self) -> dict[str, object]:  # stringly: edge
+        return {
+            "status": MetricStatus.MEASURED.value,
+            "unit": self.unit,
+            "samples": list(self.samples),
+            "median": self.median,
+        }
+
+
+@dataclass(frozen=True)
+class RssMetric:
+    value: int
+    unit: str = "KiB"
+
+    def to_wire(self) -> dict[str, object]:  # stringly: edge
+        return {
+            "status": MetricStatus.MEASURED.value,
+            "unit": self.unit,
+            "value": self.value,
+        }
+
+
+@dataclass(frozen=True)
+class UnsupportedMetric:
+    reason: str
+    platform_name: str | None = None
+
+    def to_wire(self) -> dict[str, object]:  # stringly: edge
+        wire: dict[str, object] = {
+            "status": MetricStatus.UNSUPPORTED.value,
+            "reason": self.reason,
+        }
+        if self.platform_name is not None:
+            wire["platform"] = self.platform_name
+        return wire
+
+
+MetricRecord: TypeAlias = (
+    LatencyMetric | RssMetric | UnsupportedMetric | Mapping[str, object]
+)  # stringly: edge
+
+
+@dataclass(frozen=True)
+class MetricsBundle:
+    native_cli_startup: MetricRecord
+    idle_daemon_rss: MetricRecord
+    daemon_status_latency: MetricRecord
+    setup_ensure_reuse_latency: MetricRecord
+
+    def to_wire(self) -> dict[str, object]:  # stringly: edge
+        return {
+            "native_cli_startup": _metric_wire(self.native_cli_startup),
+            "idle_daemon_rss": _metric_wire(self.idle_daemon_rss),
+            "daemon_status_latency": _metric_wire(self.daemon_status_latency),
+            "setup_ensure_reuse_latency": _metric_wire(self.setup_ensure_reuse_latency),
+        }
+
+
+@dataclass(frozen=True)
+class BaselineReport:
+    schema_version: int
+    version: str
+    system: str
+    machine: str
+    samples_requested: int
+    docker_opt_in: bool
+    caveats: tuple[str, ...]
+    metrics: MetricsBundle
+
+    def to_wire(self) -> dict[str, object]:  # stringly: edge
+        return {
+            "schema_version": self.schema_version,
+            "implementation": {"kind": "native", "version": self.version},
+            "platform": {"system": self.system, "machine": self.machine},
+            "measurement": {
+                "samples_requested": self.samples_requested,
+                "docker_opt_in": self.docker_opt_in,
+                "caveats": list(self.caveats),
+            },
+            "metrics": self.metrics.to_wire(),
+        }
+
+
+def _metric_wire(value: MetricRecord) -> object:  # stringly: edge
+    if isinstance(value, LatencyMetric | RssMetric | UnsupportedMetric):
+        return value.to_wire()
+    return dict(value)
+
+
 class MetricSource(Protocol):
     """Small seam used by hermetic tests; production uses NativeBenchmark."""
 
-    def cli_startup(self, samples: int) -> dict[str, object]: ...
+    def cli_startup(self, samples: int) -> MetricRecord: ...
 
-    def daemon_idle_rss(self) -> dict[str, object]: ...
+    def daemon_idle_rss(self) -> MetricRecord: ...
 
-    def daemon_status(self, samples: int) -> dict[str, object]: ...
+    def daemon_status(self, samples: int) -> MetricRecord: ...
 
-    def setup_ensure_reuse(self, samples: int) -> dict[str, object]: ...
+    def setup_ensure_reuse(self, samples: int) -> MetricRecord: ...
 
 
 def _milliseconds(value: float) -> float:
@@ -58,46 +180,74 @@ def _milliseconds(value: float) -> float:
     return round(value, 3)
 
 
-def latency_metric(samples: Sequence[float]) -> dict[str, object]:
-    """Return the stable form shared by all latency metrics."""
+def build_latency_metric(samples: Sequence[float]) -> LatencyMetric:
+    """Build a typed latency metric shared by all latency measurements."""
 
     if not samples or len(samples) > MAX_SAMPLES:
         raise ValueError("sample count is outside the supported bound")
-    values = [_milliseconds(value) for value in samples]
-    return {
-        "status": "measured",
-        "unit": "ms",
-        "samples": values,
-        "median": _milliseconds(statistics.median(values)),
-    }
+    values = tuple(_milliseconds(value) for value in samples)
+    return LatencyMetric(
+        samples=values,
+        median=_milliseconds(statistics.median(values)),
+    )
 
 
-def unsupported_metric(reason: str) -> dict[str, object]:
-    return {"status": "unsupported", "reason": reason}
+def latency_metric(samples: Sequence[float]) -> dict[str, object]:  # stringly: edge
+    """Return the stable wire form shared by all latency metrics."""
+    return build_latency_metric(samples).to_wire()
 
 
-def collect_metrics(source: MetricSource, samples: int, docker: bool) -> dict[str, object]:
-    """Collect every required metric through a production or fixture source."""
+# stringly: edge
+def unsupported_metric(reason: str, *, platform_name: str | None = None) -> dict[str, object]:
+    return UnsupportedMetric(reason=reason, platform_name=platform_name).to_wire()
+
+
+def collect_metrics_typed(source: MetricSource, samples: int, docker: bool) -> MetricsBundle:
+    """Collect every required metric into a typed bundle."""
 
     if not 1 <= samples <= MAX_SAMPLES:
         raise ValueError(f"samples must be between 1 and {MAX_SAMPLES}")
-    return {
-        "native_cli_startup": source.cli_startup(samples),
-        "idle_daemon_rss": source.daemon_idle_rss(),
-        "daemon_status_latency": source.daemon_status(samples),
-        "setup_ensure_reuse_latency": (
+    return MetricsBundle(
+        native_cli_startup=source.cli_startup(samples),
+        idle_daemon_rss=source.daemon_idle_rss(),
+        daemon_status_latency=source.daemon_status(samples),
+        setup_ensure_reuse_latency=(
             source.setup_ensure_reuse(samples)
             if docker
-            else unsupported_metric("requires_docker_opt_in")
+            else UnsupportedMetric("requires_docker_opt_in")
         ),
-    }
+    )
 
 
-def report(
-    metrics: dict[str, object], samples: int, docker: bool, version: str
+# stringly: edge
+def collect_metrics(source: MetricSource, samples: int, docker: bool) -> dict[str, object]:
+    """Collect every required metric through a production or fixture source."""
+    return collect_metrics_typed(source, samples, docker).to_wire()
+
+
+def build_report(
+    metrics: MetricsBundle, samples: int, docker: bool, version: str
+) -> BaselineReport:
+    return BaselineReport(
+        schema_version=1,
+        version=version,
+        system=platform.system().lower(),
+        machine=platform.machine(),
+        samples_requested=samples,
+        docker_opt_in=docker,
+        caveats=(
+            "wall_clock_measurements; compare only on a similarly loaded host",
+            "caches_are_not_cleared",
+            "setup_ensure_reuse_includes_job_completion_not_only_submission",
+        ),
+        metrics=metrics,
+    )
+
+
+def report(  # stringly: edge
+    metrics: Mapping[str, object], samples: int, docker: bool, version: str
 ) -> dict[str, object]:
     """Build the public JSON schema.  Keep host identity intentionally coarse."""
-
     return {
         "schema_version": 1,
         "implementation": {"kind": "native", "version": version},
@@ -111,7 +261,7 @@ def report(
                 "setup_ensure_reuse_includes_job_completion_not_only_submission",
             ],
         },
-        "metrics": metrics,
+        "metrics": dict(metrics),
     }
 
 
@@ -168,13 +318,12 @@ class NativeBenchmark:
             if self._temporary is not None:
                 self._temporary.cleanup()
 
-    def _environment(self) -> dict[str, str]:
-        environment = dict(os.environ)
+    def _environment(self) -> env.EnvMap:
         if not self.docker:
             # Make an accidental engine call deterministic without changing a
             # user's real Docker configuration in opt-in mode.
-            environment["DOCKER_HOST"] = "tcp://127.0.0.1:1"
-        return environment
+            return env.child_env(values={EnvKey.DOCKER_HOST: "tcp://127.0.0.1:1"})
+        return env.snapshot()
 
     def _require_paths(self) -> tuple[Path, Path]:
         if self.state is None or self.workspace is None:
@@ -198,13 +347,13 @@ class NativeBenchmark:
             raise MeasurementError("native command failed during measurement")
         return completed.stdout
 
-    def _measure(self, action: Callable[[], object], samples: int) -> dict[str, object]:
+    def _measure(self, action: Callable[[], object], samples: int) -> LatencyMetric:
         values: list[float] = []
         for _ in range(samples):
             started = time.perf_counter()
             action()
             values.append((time.perf_counter() - started) * 1000)
-        return latency_metric(values)
+        return build_latency_metric(values)
 
     def _wait_until_ready(self) -> None:
         state, _workspace = self._require_paths()
@@ -215,7 +364,9 @@ class NativeBenchmark:
             try:
                 output = self._run(["daemon", "status", "--state-dir", str(state), "--json"])
                 value = json.loads(output)
-                if value.get("action") == "daemon_status" and value.get("daemon") == "online":
+                if (
+                    value.get("action") == "daemon_status" and value.get("daemon") == "online"
+                ):  # stringly-ok: daemon status json edge
                     return
             except (MeasurementError, json.JSONDecodeError):
                 pass
@@ -308,12 +459,12 @@ class NativeBenchmark:
                 ["job", "status", "--state-dir", str(state), "--job-id", str(job_id), "--json"]
             )
             try:
-                state_name = json.loads(status)["job"]["state"]
+                job_state = _parse_job_state(json.loads(status)["job"]["state"])
             except (KeyError, TypeError, json.JSONDecodeError) as error:
                 raise MeasurementError("native job returned an invalid receipt") from error
-            if state_name == "Succeeded":
+            if job_state is JobState.SUCCEEDED:
                 return
-            if state_name in {"Failed", "Cancelled", "Superseded"}:
+            if job_state in (JobState.FAILED, JobState.CANCELLED, JobState.SUPERSEDED):
                 raise MeasurementError("native setup ensure did not succeed")
             time.sleep(0.025)
         raise MeasurementError("native setup ensure timed out")
@@ -357,12 +508,12 @@ class NativeBenchmark:
             # Cleanup must not mask a completed benchmark or broaden its scope.
             pass
 
-    def cli_startup(self, samples: int) -> dict[str, object]:
+    def cli_startup(self, samples: int) -> LatencyMetric:
         return self._measure(lambda: self._run(["--version"]), samples)
 
-    def daemon_idle_rss(self) -> dict[str, object]:
+    def daemon_idle_rss(self) -> RssMetric | UnsupportedMetric:
         if not sys.platform.startswith("linux"):
-            return unsupported_metric("rss_proc_status_is_linux_only") | {"platform": sys.platform}
+            return UnsupportedMetric("rss_proc_status_is_linux_only", platform_name=sys.platform)
         if self.daemon is None:
             raise MeasurementError("native daemon is unavailable")
         status = Path(f"/proc/{self.daemon.pid}/status")
@@ -370,24 +521,26 @@ class NativeBenchmark:
             for line in status.read_text(encoding="utf-8").splitlines():
                 if line.startswith("VmRSS:"):
                     value = int(line.split()[1])
-                    return {"status": "measured", "unit": "KiB", "value": value}
+                    return RssMetric(value=value)
         except (OSError, ValueError, IndexError):
             pass
-        return unsupported_metric("rss_proc_status_is_unavailable") | {"platform": "linux"}
+        return UnsupportedMetric("rss_proc_status_is_unavailable", platform_name="linux")
 
-    def daemon_status(self, samples: int) -> dict[str, object]:
+    def daemon_status(self, samples: int) -> LatencyMetric:
         state, _workspace = self._require_paths()
 
         def status() -> None:
             value = json.loads(self._run(["daemon", "status", "--state-dir", str(state), "--json"]))
-            if value.get("action") != "daemon_status" or value.get("daemon") != "online":
+            if (
+                value.get("action") != "daemon_status" or value.get("daemon") != "online"
+            ):  # stringly-ok: daemon status json edge
                 raise MeasurementError("native daemon status returned an invalid receipt")
 
         return self._measure(status, samples)
 
-    def setup_ensure_reuse(self, samples: int) -> dict[str, object]:
+    def setup_ensure_reuse(self, samples: int) -> LatencyMetric | UnsupportedMetric:
         if not self.docker:
-            return unsupported_metric("requires_docker_opt_in")
+            return UnsupportedMetric("requires_docker_opt_in")
         return self._measure(self._submit_and_wait_ensure, samples)
 
 
@@ -428,11 +581,15 @@ def main() -> int:
     try:
         version = native_version(args.binary)
         with NativeBenchmark(args.binary, args.docker) as benchmark:
-            metrics = collect_metrics(benchmark, args.samples, args.docker)
+            metrics = collect_metrics_typed(benchmark, args.samples, args.docker)
     except MeasurementError:
         print(json.dumps({"schema_version": 1, "error": "measurement_failed"}, sort_keys=True))
         return 1
-    print(json.dumps(report(metrics, args.samples, args.docker, version), sort_keys=True))
+    print(
+        json.dumps(
+            build_report(metrics, args.samples, args.docker, version).to_wire(), sort_keys=True
+        )
+    )
     return 0
 
 

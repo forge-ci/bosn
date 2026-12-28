@@ -26,6 +26,7 @@ import argparse
 import re
 import sys
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 # The guest script writes this when the relocatable interpreter itself will
@@ -33,6 +34,40 @@ from pathlib import Path
 PYTHON_MISSING_RC = 91
 PHASE = re.compile(r"^\[wheel-smoke\] (.+)$", re.M)
 ESCALATION_DOC = "docs/macos-guest.md"
+
+
+class SmokePhase(Enum):
+    INSPECT_WHEEL = "inspect wheel archive"
+    CREATE_VENV = "create isolated virtual environment"
+    INSTALL_WHEEL = "install wheel"
+    IMPORT_EXTENSION = "import installed extension"
+    VERIFY_CLI_VERSION = "verify installed CLI version"
+    VERIFY_OFFLINE_DOCTOR = "verify offline doctor"
+    START_DAEMON = "start daemon"
+    WAIT_FOR_DAEMON = "wait for daemon readiness"
+    VERIFY_ONLINE_DOCTOR = "verify online doctor"
+    STOP_DAEMON = "stop daemon"
+    FORCE_REAP_DAEMON = "force-reap daemon"
+    COMPLETE = "complete"
+
+
+class VerdictStatus(Enum):
+    PASS = "PASS"
+    FAIL = "FAIL"
+
+
+def parse_phase(raw: str | None) -> SmokePhase | None:  # stringly: edge
+    if raw is None:
+        return None
+    for member in SmokePhase:
+        if member.value == raw:
+            return member
+    return None
+
+
+def status_wire(status: VerdictStatus) -> str:  # stringly: edge
+    return status.value
+
 
 # Phases that cannot run inside macOS Recovery, with the environment reason.
 # Empty on purpose: see the module docstring.
@@ -44,8 +79,12 @@ WAIVER_REASONS: dict[str, str] = {}
 class Verdict:
     ok: bool
     reason: str
-    last_phase: str | None
+    last_phase: str | None  # stringly-ok: verbatim guest phase line for diagnostics
     reached: int
+
+    @property
+    def status(self) -> VerdictStatus:
+        return VerdictStatus.PASS if self.ok else VerdictStatus.FAIL
 
 
 def phases(log: str) -> list[str]:
@@ -55,12 +94,13 @@ def phases(log: str) -> list[str]:
 def evaluate(*, rc: int, log: str, waived: frozenset[str]) -> Verdict:
     seen = phases(log)
     last = seen[-1] if seen else None
+    last_known = parse_phase(last)
     if rc == PYTHON_MISSING_RC:
         return Verdict(
             False, "the relocatable CPython interpreter did not start in Recovery", last, 0
         )
     if rc == 0:
-        if last != "complete":
+        if last_known is not SmokePhase.COMPLETE:
             return Verdict(
                 False,
                 f"exit 0 but the verifier never reported 'complete' (last: {last})",
@@ -77,7 +117,7 @@ def evaluate(*, rc: int, log: str, waived: frozenset[str]) -> Verdict:
             )
         return Verdict(True, f"all {len(seen)} verifier phases passed in Recovery", last, len(seen))
     tail = "\n".join(line for line in log.splitlines()[-12:] if line.strip())
-    if last in waived:
+    if last is not None and last in waived:
         return Verdict(
             True,
             f"failed in waived phase {last!r} ({WAIVER_REASONS.get(last, 'documented')}); "
@@ -95,12 +135,11 @@ def evaluate(*, rc: int, log: str, waived: frozenset[str]) -> Verdict:
 
 
 def render(verdict: Verdict, python_banner: str) -> str:
-    status = "PASS" if verdict.ok else "FAIL"
     return (
         "### macOS x86_64 Recovery wheel smoke (advisory)\n\n"
         f"- Guest interpreter: `{python_banner.strip() or 'unknown'}`\n"
         f"- Phases reached: {verdict.reached} (last: `{verdict.last_phase}`)\n"
-        f"- Verdict: **{status}** — {verdict.reason}\n\n"
+        f"- Verdict: **{status_wire(verdict.status)}** — {verdict.reason}\n\n"
         f"This lane is advisory (see {ESCALATION_DOC}); it never gates a merge or release.\n"
     )
 

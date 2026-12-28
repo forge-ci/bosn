@@ -135,10 +135,32 @@ pub struct ActPullRequestIdentity {
     pub base_ref: String,
     pub author_login: String,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActGithubEvent {
+    PullRequest,
+    Push,
+    WorkflowDispatch,
+}
+impl ActGithubEvent {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PullRequest => "pull_request",
+            Self::Push => "push",
+            Self::WorkflowDispatch => "workflow_dispatch",
+        }
+    }
+}
+impl PartialEq<&str> for ActGithubEvent {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ActDeclaredPlan {
     pub schema_version: u32,
-    pub event_name: String,
+    pub event_name: ActGithubEvent,
     pub event_payload: Value,
     pub workflows: Vec<String>,
     pub required_cells: Vec<ActRequiredCell>,
@@ -356,7 +378,7 @@ pub fn resolve_act_event(
                 ActMode::Full => vec![json!({"name":"ci-full"})],
             };
             (
-                "pull_request",
+                ActGithubEvent::PullRequest,
                 json!({"action":"opened","number":pr.number,"repository":repo,"pull_request":{"number":pr.number,
                 "state":"open","user":{"login":pr.author_login},"labels":labels,
                 "head":{"sha":source.current_sha,"ref":pr.head_ref,"repo":{"name":pr.head_repository.name,"full_name":pr.head_repository.full_name(),"owner":{"login":pr.head_repository.owner}}},
@@ -373,7 +395,7 @@ pub fn resolve_act_event(
                 .as_ref()
                 .ok_or_else(|| refuse("push base SHA missing"))?;
             (
-                "push",
+                ActGithubEvent::Push,
                 json!({"repository":repo,"ref":format!("refs/heads/{}",adapter.default_branch),
                 "before":before,"after":source.current_sha,"created":false,"deleted":false}),
                 &adapter.workflows.push,
@@ -397,7 +419,7 @@ pub fn resolve_act_event(
                 inputs.insert(version.name.clone(), version.value.clone());
             }
             (
-                "workflow_dispatch",
+                ActGithubEvent::WorkflowDispatch,
                 json!({"repository":repo,"ref":format!("refs/heads/{}",adapter.default_branch),"inputs":inputs}),
                 &adapter.workflows.release,
             )
@@ -420,7 +442,7 @@ pub fn resolve_act_event(
         .collect();
     Ok(ActDeclaredPlan {
         schema_version: 1,
-        event_name: event_name.into(),
+        event_name,
         event_payload,
         workflows: workflows.clone(),
         required_cells,

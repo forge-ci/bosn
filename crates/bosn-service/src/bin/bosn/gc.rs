@@ -1,6 +1,106 @@
 //! `bosn gc`: setup, manifest-volume and unmanaged collection.
 
+use serde::Serialize;
+
 use super::*;
+
+#[derive(Serialize)]
+struct GcCandidateOutput {
+    id: String,
+    name: String,
+    generation: String,
+    token: String,
+    reason: String,
+}
+
+#[derive(Serialize)]
+struct GcCountsOutput {
+    protected_not_retired: u64,
+    protected_ambiguous_use: u64,
+    protected_lease: u64,
+    protected_session: u64,
+    excluded_unmanaged: u64,
+}
+
+#[derive(Serialize)]
+struct GcPreviewOutput {
+    action: &'static str,
+    preview_only: bool,
+    next: Option<u64>,
+    candidates: Vec<GcCandidateOutput>,
+    counts: GcCountsOutput,
+}
+
+#[derive(Serialize)]
+struct GcUnmanagedApplyOutput {
+    action: &'static str,
+    planned: u64,
+    removed: u64,
+    removed_bytes: i128,
+    failed: u64,
+    failures: Vec<String>,
+    refused: Option<String>,
+}
+
+#[derive(Serialize)]
+struct UnmanagedCandidateOutput<'a> {
+    id: &'a str,
+    class: &'static str,
+    bytes: i128,
+}
+
+#[derive(Serialize)]
+struct UnmanagedReportOnlyOutput {
+    class: &'static str,
+    objects: u64,
+    bytes: i128,
+    reason: &'static str,
+}
+
+#[derive(Serialize)]
+struct GcUnmanagedPreviewOutput<'a> {
+    action: &'static str,
+    preview_only: bool,
+    apply_available: bool,
+    bytes: i128,
+    candidates: Vec<UnmanagedCandidateOutput<'a>>,
+    review: Vec<UnmanagedCandidateOutput<'a>>,
+    report_only: Vec<UnmanagedReportOnlyOutput>,
+}
+
+#[derive(Serialize)]
+struct IncompleteCensusOutput<'a> {
+    action: &'static str,
+    preview_only: bool,
+    apply_available: bool,
+    partial: bool,
+    unreadable: &'a [String],
+    census_deadline_ms: u64,
+    bytes: u64,
+    candidates: [(); 0],
+    review: [(); 0],
+    report_only: [(); 0],
+}
+
+#[derive(Serialize)]
+struct GcApplyOutput {
+    action: &'static str,
+    removed: bool,
+    reconciled_missing: bool,
+}
+
+#[derive(Serialize)]
+struct GcErrorOutput {
+    action: &'static str,
+    error: &'static str,
+}
+
+fn print_gc_json<T: Serialize>(payload: &T) {
+    println!(
+        "{}",
+        serde_json::to_string(payload).expect("typed GC CLI output serializes")
+    );
+}
 
 pub(crate) fn run_gc(mut arguments: impl Iterator<Item = std::ffi::OsString>) {
     let Some(verb) = arguments.next() else {
@@ -31,11 +131,30 @@ pub(crate) fn run_gc(mut arguments: impl Iterator<Item = std::ffi::OsString>) {
         .unwrap_or_else(|_| gc_failure(json_output));
     match runtime.run(client.setup_gc_preview(workspace, after, limit)) {
         Ok(page) => {
-            let candidates: Vec<_> = page.candidates.into_iter().map(|value| json!({"id": value.id, "name": value.name, "generation": value.generation, "token":value.token, "reason": value.reason})).collect();
-            println!(
-                "{}",
-                json!({"action":"gc_preview", "preview_only":true, "next":page.next, "candidates":candidates, "counts":{"protected_not_retired":page.counts.protected_not_retired,"protected_ambiguous_use":page.counts.protected_ambiguous_use,"protected_lease":page.counts.protected_lease,"protected_session":page.counts.protected_session,"excluded_unmanaged":page.counts.excluded_unmanaged}})
-            );
+            let candidates = page
+                .candidates
+                .into_iter()
+                .map(|value| GcCandidateOutput {
+                    id: value.id,
+                    name: value.name,
+                    generation: value.generation,
+                    token: value.token,
+                    reason: value.reason,
+                })
+                .collect();
+            print_gc_json(&GcPreviewOutput {
+                action: "gc_preview",
+                preview_only: true,
+                next: page.next,
+                candidates,
+                counts: GcCountsOutput {
+                    protected_not_retired: page.counts.protected_not_retired,
+                    protected_ambiguous_use: page.counts.protected_ambiguous_use,
+                    protected_lease: page.counts.protected_lease,
+                    protected_session: page.counts.protected_session,
+                    excluded_unmanaged: page.counts.excluded_unmanaged,
+                },
+            });
         }
         Err(_) => gc_failure(json_output),
     }
@@ -121,18 +240,15 @@ pub(crate) fn run_gc_unmanaged(mut arguments: impl Iterator<Item = std::ffi::OsS
             std::process::exit(1);
         };
         if json_output {
-            println!(
-                "{}",
-                json!({
-                    "action": "gc_unmanaged_apply",
-                    "planned": summary.planned,
-                    "removed": summary.removed,
-                    "removed_bytes": summary.removed_bytes,
-                    "failed": summary.failed,
-                    "failures": summary.failures,
-                    "refused": summary.refused,
-                })
-            );
+            print_gc_json(&GcUnmanagedApplyOutput {
+                action: "gc_unmanaged_apply",
+                planned: summary.planned,
+                removed: summary.removed,
+                removed_bytes: summary.removed_bytes,
+                failed: summary.failed,
+                failures: summary.failures.clone(),
+                refused: summary.refused.clone(),
+            });
         } else {
             println!("gc --unmanaged --apply");
             println!("planned: {}", summary.planned);
@@ -160,52 +276,43 @@ pub(crate) fn run_gc_unmanaged(mut arguments: impl Iterator<Item = std::ffi::OsS
     }
     let plan = bosn_core::plan(&scan.artifacts, our_registry.as_deref(), config, &include);
     if json_output {
-        let candidates: Vec<_> = plan
+        let candidates = plan
             .candidates
             .iter()
-            .map(|candidate| {
-                json!({
-                    "id": candidate.id,
-                    "class": candidate.class.as_str(),
-                    "bytes": candidate.bytes,
-                })
+            .map(|candidate| UnmanagedCandidateOutput {
+                id: candidate.id.as_str(),
+                class: candidate.class.as_str(),
+                bytes: candidate.bytes,
             })
             .collect();
-        let review: Vec<_> = plan
+        let review = plan
             .review
             .iter()
-            .map(|candidate| {
-                json!({
-                    "id": candidate.id,
-                    "class": candidate.class.as_str(),
-                    "bytes": candidate.bytes,
-                })
+            .map(|candidate| UnmanagedCandidateOutput {
+                id: candidate.id.as_str(),
+                class: candidate.class.as_str(),
+                bytes: candidate.bytes,
             })
             .collect();
-        let report_only: Vec<_> = plan
+        let report_only = plan
             .report_only
             .iter()
-            .map(|summary| {
-                json!({
-                    "class": summary.class.as_str(),
-                    "objects": summary.eligible_objects,
-                    "bytes": summary.eligible_bytes,
-                    "reason": "no per-object removal",
-                })
+            .map(|summary| UnmanagedReportOnlyOutput {
+                class: summary.class.as_str(),
+                objects: summary.eligible_objects,
+                bytes: summary.eligible_bytes,
+                reason: "no per-object removal",
             })
             .collect();
-        println!(
-            "{}",
-            json!({
-                "action": "gc_unmanaged_preview",
-                "preview_only": true,
-                "apply_available": true,
-                "bytes": plan.bytes,
-                "candidates": candidates,
-                "review": review,
-                "report_only": report_only,
-            })
-        );
+        print_gc_json(&GcUnmanagedPreviewOutput {
+            action: "gc_unmanaged_preview",
+            preview_only: true,
+            apply_available: true,
+            bytes: plan.bytes,
+            candidates,
+            review,
+            report_only,
+        });
         return;
     }
     println!("gc --unmanaged (preview)");
@@ -254,21 +361,18 @@ fn incomplete_census(
 ) -> ! {
     let deadline_ms = u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX);
     if json_output {
-        println!(
-            "{}",
-            json!({
-                "action": "gc_unmanaged_preview",
-                "preview_only": true,
-                "apply_available": false,
-                "partial": true,
-                "unreadable": scan.unreadable,
-                "census_deadline_ms": deadline_ms,
-                "bytes": 0,
-                "candidates": [],
-                "review": [],
-                "report_only": [],
-            })
-        );
+        print_gc_json(&IncompleteCensusOutput {
+            action: "gc_unmanaged_preview",
+            preview_only: true,
+            apply_available: false,
+            partial: true,
+            unreadable: &scan.unreadable,
+            census_deadline_ms: deadline_ms,
+            bytes: 0,
+            candidates: [],
+            review: [],
+            report_only: [],
+        });
     }
     for detail in &scan.unreadable {
         eprintln!("gc --unmanaged: partial: {detail}");
@@ -330,10 +434,11 @@ pub(crate) fn run_gc_apply(mut arguments: impl Iterator<Item = std::ffi::OsStrin
             })
     });
     match result {
-        Some(result) => println!(
-            "{}",
-            json!({"action":"gc_apply","removed":result.removed,"reconciled_missing":result.reconciled_missing})
-        ),
+        Some(result) => print_gc_json(&GcApplyOutput {
+            action: "gc_apply",
+            removed: result.removed,
+            reconciled_missing: result.reconciled_missing,
+        }),
         None => gc_failure(json_output),
     }
 }
@@ -368,10 +473,10 @@ pub(crate) fn parse_gc_preview_arguments(
 }
 pub(crate) fn gc_failure(json: bool) -> ! {
     if json {
-        println!(
-            "{}",
-            json!({"action":"gc_preview","error":"daemon unavailable or request failed"})
-        );
+        print_gc_json(&GcErrorOutput {
+            action: "gc_preview",
+            error: "daemon unavailable or request failed",
+        });
     } else {
         eprintln!("bosn gc preview: daemon unavailable or request failed");
     }

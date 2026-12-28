@@ -436,7 +436,7 @@ impl From<SetupReconcileRecord> for SetupReconcileRecordWire {
             id: value.id,
             name: value.name,
             generation: value.generation,
-            drift: value.drift,
+            drift: value.drift.as_str().to_owned(),
             repair_token: value.repair_token.unwrap_or_default(),
         }
     }
@@ -447,7 +447,7 @@ impl From<SetupReconcileRecordWire> for SetupReconcileRecord {
             id: value.id,
             name: value.name,
             generation: value.generation,
-            drift: value.drift,
+            drift: SetupReconcileDrift::parse(&value.drift),
             repair_token: (!value.repair_token.is_empty()).then_some(value.repair_token),
         }
     }

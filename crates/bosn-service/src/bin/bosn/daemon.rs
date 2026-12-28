@@ -34,7 +34,10 @@ pub(crate) fn run_daemon_autostart(mut arguments: impl Iterator<Item = std::ffi:
         );
         std::process::exit(2);
     };
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+    let Some(home) = bosn_core::env_key::EnvKey::Home
+        .read_os()
+        .map(PathBuf::from)
+    else {
         bosn_service::daemon_log!("bosn daemon autostart: HOME is not set");
         std::process::exit(2);
     };
@@ -199,9 +202,10 @@ pub(crate) fn run_daemon(mut arguments: impl Iterator<Item = std::ffi::OsString>
 
 #[cfg(unix)]
 fn clear_daemon_originator() {
+    use bosn_core::env_key::{CommandEnvExt, process_vars_os};
     use std::os::unix::process::CommandExt;
 
-    let markers = bosn_service::session_env::markers(std::env::vars_os());
+    let markers = bosn_service::session_env::markers(process_vars_os());
     if markers.is_empty() {
         return;
     }
@@ -211,7 +215,7 @@ fn clear_daemon_originator() {
         let mut command = std::process::Command::new(exe);
         command.args(std::env::args_os().skip(1));
         for name in &markers {
-            command.env_remove(name);
+            command.env_remove_marker(std::ffi::OsStr::new(name));
         }
         command.exec()
     });
@@ -320,7 +324,7 @@ impl DaemonInvocation {
 const DEFAULT_IDLE_EXIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn idle_exit_from_env() -> Option<std::time::Duration> {
-    let Some(raw) = std::env::var_os("BOSN_DAEMON_IDLE_EXIT_SECS") else {
+    let Some(raw) = bosn_core::env_key::EnvKey::BosnDaemonIdleExitSecs.read_os() else {
         return Some(DEFAULT_IDLE_EXIT);
     };
     match raw.to_string_lossy().trim().parse::<u64>() {

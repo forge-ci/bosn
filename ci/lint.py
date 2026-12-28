@@ -98,6 +98,12 @@ def guard_checks() -> list[list[str]]:
         [*std_py, str(ROOT / "ci" / "lint_file_length.py")],
         # DRY: an embedded file's directory is written once per file (one base macro).
         [*std_py, str(ROOT / "ci" / "lint_include_base.py")],
+        # Anti-hazard guards (forge-ci/ci.yml#766, bosn#930):
+        # shrink-only raw env ratchet + docs/env.json lockstep, canonical bool
+        # env-flag boundary, and Python stringly/dictly regression guard.
+        [*std_py, str(ROOT / "ci" / "env_access_ratchet.py")],
+        [*std_py, str(ROOT / "ci" / "env_flag_boundary.py")],
+        [*std_py, str(ROOT / "ci" / "lint_stringly.py")],
     ]
 
 

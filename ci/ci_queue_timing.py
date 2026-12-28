@@ -29,14 +29,18 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import urllib.request
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
-from typing import Any, cast
+from typing import TypedDict, cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _env as env
+from _env import EnvKey
 
 REPO = "forge-ci/bosn"
 ESCALATION_OWNER = "@zackees"
@@ -45,6 +49,47 @@ ESCALATION_DOC = "docs/ci-queue-slo.md"
 GATE_JOB_PREFIXES = ("CI policy", "Rust workspace")
 # The report job itself is excluded: it necessarily starts after every lane.
 SELF_JOB_PREFIX = "CI queue timing"
+
+
+class BreachKind(Enum):
+    LATE_START = "late-start"
+    NEVER_STARTED = "never-started"
+
+
+class ApiRunDoc(TypedDict, total=False):
+    id: int
+    name: str
+    html_url: str
+    created_at: str
+    head_branch: str
+    conclusion: str | None
+
+
+class ApiJobDoc(TypedDict, total=False):
+    id: int
+    name: str
+    labels: list[str]
+    created_at: str
+    started_at: str | None
+    completed_at: str | None
+    conclusion: str | None
+
+
+class ApiJobsPage(TypedDict, total=False):
+    jobs: list[ApiJobDoc]
+
+
+class ApiRunsPage(TypedDict, total=False):
+    workflow_runs: list[ApiRunDoc]
+
+
+class SavedTimingDoc(TypedDict):
+    run: ApiRunDoc
+    jobs: list[ApiJobDoc]
+
+
+def breach_kind_wire(kind: BreachKind) -> str:  # stringly: edge
+    return kind.value
 
 
 @dataclass(frozen=True)
@@ -82,9 +127,13 @@ class JobTiming:
 @dataclass(frozen=True)
 class Breach:
     job: JobTiming
-    kind: str  # "late-start" or "never-started"
+    kind_enum: BreachKind
     waited_minutes: float
     limit_minutes: float
+
+    @property
+    def kind(self) -> str:
+        return breach_kind_wire(self.kind_enum)
 
 
 @dataclass
@@ -123,18 +172,20 @@ def limit_for(job: JobTiming, slo: Slo) -> float:
     return slo.gate_start_minutes if job.is_gate else slo.matrix_start_minutes
 
 
-def analyze(
-    run: dict[str, Any],
-    jobs: Iterable[dict[str, Any]],
+def analyze(  # stringly: edge
+    run: Mapping[str, object],
+    jobs: Iterable[Mapping[str, object]],
     slo: Slo = DEFAULT_SLO,
     now: datetime | None = None,
 ) -> Report:
     """Build a timing report from an Actions run document and its jobs list."""
 
+    run_id = int(cast("int", run["id"]))
+    run_created_raw = str(run["created_at"])
     report = Report(
-        run_id=int(run["id"]),
-        run_url=str(run.get("html_url") or f"https://github.com/{REPO}/actions/runs/{run['id']}"),
-        run_created=parse_timestamp(run["created_at"]),
+        run_id=run_id,
+        run_url=str(run.get("html_url") or f"https://github.com/{REPO}/actions/runs/{run_id}"),
+        run_created=parse_timestamp(run_created_raw),
         branch=str(run.get("head_branch") or ""),
         conclusion=cast("str | None", run.get("conclusion")),
         slo=slo,
@@ -144,10 +195,12 @@ def analyze(
         name = str(raw["name"])
         if name.startswith(SELF_JOB_PREFIX):
             continue
+        raw_labels = raw.get("labels")
+        labels = tuple(str(label) for label in raw_labels) if isinstance(raw_labels, list) else ()
         job = JobTiming(
             name=name,
-            labels=tuple(str(label) for label in raw.get("labels") or ()),
-            created=parse_timestamp(str(raw.get("created_at") or run["created_at"])),
+            labels=labels,
+            created=parse_timestamp(str(raw.get("created_at") or run_created_raw)),
             started=_optional_timestamp(raw.get("started_at")),
             completed=_optional_timestamp(raw.get("completed_at")),
             conclusion=cast("str | None", raw.get("conclusion")),
@@ -158,11 +211,11 @@ def analyze(
         if job.started is None:
             waited = (clock - job.created).total_seconds() / 60
             if job.conclusion in (None, "cancelled") and waited > limit:
-                report.breaches.append(Breach(job, "never-started", waited, limit))
+                report.breaches.append(Breach(job, BreachKind.NEVER_STARTED, waited, limit))
             elif job.conclusion is None:
-                report.breaches.append(Breach(job, "never-started", waited, limit))
+                report.breaches.append(Breach(job, BreachKind.NEVER_STARTED, waited, limit))
         elif (queued := job.queue_minutes) is not None and queued > limit:
-            report.breaches.append(Breach(job, "late-start", queued, limit))
+            report.breaches.append(Breach(job, BreachKind.LATE_START, queued, limit))
     report.jobs.sort(key=lambda job: (job.started or clock, job.name))
     return report
 
@@ -201,7 +254,7 @@ def render_markdown(report: Report) -> str:
         lines.append(f"**SLO breach — {len(report.breaches)} job(s) waited longer than allowed:**")
         lines.append("")
         for breach in report.breaches:
-            what = "never started" if breach.kind == "never-started" else "started"
+            what = "never started" if breach.kind_enum is BreachKind.NEVER_STARTED else "started"
             lines.append(
                 f"- `{breach.job.name}` on `{', '.join(breach.job.labels) or '?'}` {what} after "
                 f"{breach.waited_minutes:.1f} min (limit {breach.limit_minutes:g} min)"
@@ -219,7 +272,7 @@ def render_markdown(report: Report) -> str:
 def render_annotations(report: Report) -> list[str]:
     return [
         f"::warning::CI queue SLO breach: {breach.job.name} "
-        f"{'never started' if breach.kind == 'never-started' else 'started'} after "
+        f"{'never started' if breach.kind_enum is BreachKind.NEVER_STARTED else 'started'} after "
         f"{breach.waited_minutes:.1f} min (limit {breach.limit_minutes:g} min); "
         f"see {ESCALATION_DOC} ({ESCALATION_OWNER})"
         for breach in report.breaches
@@ -242,7 +295,7 @@ def render_probe(reports: Sequence[Report]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _api(path: str, token: str | None) -> Any:
+def _api(path: str, token: str | None) -> object:  # stringly: edge
     request = urllib.request.Request(
         f"https://api.github.com/{path}",
         headers={
@@ -257,26 +310,29 @@ def _api(path: str, token: str | None) -> Any:
 
 def fetch_run(
     repo: str, run_id: int, token: str | None
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    run = _api(f"repos/{repo}/actions/runs/{run_id}", token)
-    jobs: list[dict[str, Any]] = []
+) -> tuple[ApiRunDoc, list[ApiJobDoc]]:  # stringly: edge
+    run = cast("ApiRunDoc", _api(f"repos/{repo}/actions/runs/{run_id}", token))
+    jobs: list[ApiJobDoc] = []
     page = 1
     while True:
-        document = _api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}", token)
-        batch = cast("list[dict[str, Any]]", document.get("jobs", []))
+        document = cast(
+            "ApiJobsPage",
+            _api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}", token),
+        )
+        batch = document.get("jobs", [])
         jobs.extend(batch)
         if len(batch) < 100:
             return run, jobs
         page += 1
 
 
-def load_document(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    document = json.loads(path.read_text())
+def load_document(path: Path) -> tuple[ApiRunDoc, list[ApiJobDoc]]:  # stringly: edge
+    document = cast("SavedTimingDoc", json.loads(path.read_text()))
     return document["run"], document["jobs"]
 
 
 def _token() -> str | None:
-    return os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    return env.get(EnvKey.GITHUB_TOKEN) or env.get(EnvKey.GH_TOKEN)
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -297,18 +353,24 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_probe(args: argparse.Namespace) -> int:
+def cmd_probe(args: argparse.Namespace) -> int:  # stringly: edge
     token = _token()
-    listing = _api(
-        f"repos/{args.repo}/actions/runs?branch={args.branch}&per_page={args.count}"
-        f"&event={args.event}",
-        token,
+    listing = cast(
+        "ApiRunsPage",
+        _api(
+            f"repos/{args.repo}/actions/runs?branch={args.branch}&per_page={args.count}"
+            f"&event={args.event}",
+            token,
+        ),
     )
     reports: list[Report] = []
-    for run in cast("list[dict[str, Any]]", listing.get("workflow_runs", [])):
+    for run in listing.get("workflow_runs", []):
         if run.get("name") != args.workflow:
             continue
-        full_run, jobs = fetch_run(args.repo, int(run["id"]), token)
+        run_id = run.get("id")
+        if run_id is None:
+            continue
+        full_run, jobs = fetch_run(args.repo, int(run_id), token)
         reports.append(analyze(full_run, jobs))
     print(render_probe(reports))
     return 0 if reports and all(report.ok for report in reports) else 1

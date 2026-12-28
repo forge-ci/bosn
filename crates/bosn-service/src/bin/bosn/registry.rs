@@ -1,6 +1,76 @@
 //! `bosn registry`: diagnostics, v4 import and reconciliation.
 
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
 use super::*;
+
+#[derive(Serialize)]
+struct RegistryImportOutput {
+    action: &'static str,
+    registry_id: String,
+    reconciliation_required: bool,
+    table_counts: BTreeMap<String, usize>,
+    source_preserved: bool,
+}
+
+#[derive(Serialize)]
+struct RegistryReconcileOutput {
+    action: &'static str,
+    preview_only: bool,
+    verified: Vec<String>,
+    refusals: Vec<String>,
+    reconciliation_cleared: bool,
+}
+
+#[derive(Serialize)]
+struct RegistryErrorOutput<'a> {
+    action: &'a str,
+    error: &'static str,
+}
+
+#[derive(Serialize)]
+struct RegistryResourceOutput {
+    id: String,
+    kind: String,
+    name: String,
+    stack: String,
+    generation: String,
+    state: String,
+    retention: String,
+    created_at: f64,
+    last_used: f64,
+}
+
+#[derive(Serialize)]
+struct RegistryResourcesPageOutput {
+    action: &'static str,
+    next: Option<u64>,
+    records: Vec<RegistryResourceOutput>,
+}
+
+#[derive(Serialize)]
+struct SetupEnsureEventOutput {
+    cursor: u64,
+    at: f64,
+    kind: String,
+    detail: String,
+}
+
+#[derive(Serialize)]
+struct SetupEnsureEventsPageOutput {
+    action: &'static str,
+    next: Option<u64>,
+    records: Vec<SetupEnsureEventOutput>,
+}
+
+fn print_registry_json<T: Serialize>(payload: &T) {
+    println!(
+        "{}",
+        serde_json::to_string(payload).expect("typed registry CLI output serializes")
+    );
+}
 
 /// Bounded, read-only daemon diagnostics. These commands deliberately require
 /// the already-running daemon: the CLI does not open, create, or migrate a
@@ -131,21 +201,13 @@ pub(crate) fn run_registry_import_v4(mut arguments: impl Iterator<Item = std::ff
     let destination = state_dir.join("registry.sqlite3");
     match bosn_registry::import_python_v4(&legacy_state_dir, &source, &destination) {
         Ok(report) => {
-            let counts = report
-                .table_counts
-                .into_iter()
-                .map(|(key, value)| (key, json!(value)))
-                .collect::<serde_json::Map<String, serde_json::Value>>();
-            println!(
-                "{}",
-                json!({
-                    "action": "registry_import_v4",
-                    "registry_id": report.registry_id,
-                    "reconciliation_required": report.reconciliation_required,
-                    "table_counts": counts,
-                    "source_preserved": true,
-                })
-            );
+            print_registry_json(&RegistryImportOutput {
+                action: "registry_import_v4",
+                registry_id: report.registry_id,
+                reconciliation_required: report.reconciliation_required,
+                table_counts: report.table_counts,
+                source_preserved: true,
+            });
         }
         Err(_) => registry_import_failure(json_output),
     }
@@ -153,10 +215,10 @@ pub(crate) fn run_registry_import_v4(mut arguments: impl Iterator<Item = std::ff
 
 pub(crate) fn registry_import_failure(json_output: bool) -> ! {
     if json_output {
-        println!(
-            "{}",
-            json!({"action":"registry_import_v4","error":"cutover refused"})
-        );
+        print_registry_json(&RegistryErrorOutput {
+            action: "registry_import_v4",
+            error: "cutover refused",
+        });
     } else {
         eprintln!("bosn registry import-v4: cutover refused");
     }
@@ -217,17 +279,19 @@ pub(crate) fn run_registry_reconcile_v4(mut arguments: impl Iterator<Item = std:
     };
     match result {
         Ok(report) => {
-            println!(
-                "{}",
-                json!({
-                    "action": if is_apply { "registry_reconcile_v4_apply" } else { "registry_reconcile_v4_preview" },
-                    "preview_only": !is_apply,
-                    "verified": report.verified,
-                    "refusals": report.refusals,
-                    "reconciliation_cleared": is_apply && report.ready(),
-                })
-            );
-            if is_apply && !report.ready() {
+            let ready = report.ready();
+            print_registry_json(&RegistryReconcileOutput {
+                action: if is_apply {
+                    "registry_reconcile_v4_apply"
+                } else {
+                    "registry_reconcile_v4_preview"
+                },
+                preview_only: !is_apply,
+                verified: report.verified,
+                refusals: report.refusals,
+                reconciliation_cleared: is_apply && ready,
+            });
+            if is_apply && !ready {
                 std::process::exit(1);
             }
         }
@@ -237,10 +301,10 @@ pub(crate) fn run_registry_reconcile_v4(mut arguments: impl Iterator<Item = std:
 
 pub(crate) fn registry_reconcile_failure(json_output: bool) -> ! {
     if json_output {
-        println!(
-            "{}",
-            json!({"action":"registry_reconcile_v4","error":"reconciliation refused"})
-        );
+        print_registry_json(&RegistryErrorOutput {
+            action: "registry_reconcile_v4",
+            error: "reconciliation refused",
+        });
     } else {
         eprintln!("bosn registry reconcile-v4: reconciliation refused");
     }
@@ -370,10 +434,11 @@ pub(crate) fn parse_registry_limit(value: std::ffi::OsString) -> Result<u32, ()>
 
 pub(crate) fn registry_failure(action: &str, json: bool) -> ! {
     if json {
-        println!(
-            "{}",
-            json!({"action": format!("registry_{action}"), "error": "daemon unavailable or request failed"})
-        );
+        let action_name = format!("registry_{action}");
+        print_registry_json(&RegistryErrorOutput {
+            action: &action_name,
+            error: "daemon unavailable or request failed",
+        });
     } else {
         eprintln!("bosn registry {action}: daemon unavailable or request failed");
     }
@@ -384,15 +449,42 @@ pub(crate) fn print_registry_resources(
     page: bosn_service::RegistryResourcePage,
     _json_output: bool,
 ) {
-    let records: Vec<_> = page.records.into_iter().map(|record| json!({"id": record.id, "kind": record.kind, "name": record.name, "stack": record.stack, "generation": record.generation, "state": record.state, "retention": record.retention, "created_at": record.created_at, "last_used": record.last_used})).collect();
-    let value = json!({"action": "registry_resources", "next": page.next, "records": records});
-    println!("{value}");
+    print_registry_json(&RegistryResourcesPageOutput {
+        action: "registry_resources",
+        next: page.next,
+        records: page
+            .records
+            .into_iter()
+            .map(|record| RegistryResourceOutput {
+                id: record.id,
+                kind: record.kind,
+                name: record.name,
+                stack: record.stack,
+                generation: record.generation,
+                state: record.state,
+                retention: record.retention,
+                created_at: record.created_at,
+                last_used: record.last_used,
+            })
+            .collect(),
+    });
 }
 pub(crate) fn print_setup_ensure_events(
     page: bosn_service::SetupEnsureEventPage,
     _json_output: bool,
 ) {
-    let records: Vec<_> = page.records.into_iter().map(|record| json!({"cursor": record.cursor, "at": record.at, "kind": record.kind, "detail": record.detail})).collect();
-    let value = json!({"action": "setup_ensure_events", "next": page.next, "records": records});
-    println!("{value}");
+    print_registry_json(&SetupEnsureEventsPageOutput {
+        action: "setup_ensure_events",
+        next: page.next,
+        records: page
+            .records
+            .into_iter()
+            .map(|record| SetupEnsureEventOutput {
+                cursor: record.cursor,
+                at: record.at,
+                kind: record.kind,
+                detail: record.detail,
+            })
+            .collect(),
+    });
 }

@@ -87,6 +87,9 @@ def stage(
     patch_recovery_python.patch(str(libpython))
     shutil.copy2(wheel, out / wheel.name)
     shutil.copy2(verifier, out / "verify_installed_wheel.py")
+    env_helper = verifier.parent / "_env.py"
+    if env_helper.is_file():
+        shutil.copy2(env_helper, out / "_env.py")
     manifest = {
         "wheel": wheel.name,
         "cpython_sha256": sha256,

@@ -19,11 +19,14 @@ individual diagnostic commands and never proves or stamps a gate pass.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _env as env
+from _env import EnvKey
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -77,9 +80,7 @@ LANES: dict[str, list[list[str]]] = {
 
 def run_lane(name: str) -> int:
     commands = LANES[name]
-    if name == "tests" and not (
-        os.environ.get("CI", "").lower() == "true" or os.environ.get("BOSN_TEST_ISOLATED") == "1"
-    ):
+    if name == "tests" and not (env.foreign_flag(EnvKey.CI) or env.flag(EnvKey.BOSN_TEST_ISOLATED)):
         print("Test diagnostics require an isolated Bosn runner", file=sys.stderr)
         return 1
     for command in commands:

@@ -5,8 +5,9 @@
 use bosn_registry::act::{ActEngineBinding, ActEngineCreationProfile, ActEngineIntent};
 
 use super::super::{
-    engine::{ACT_VERSION, ActArtifact, ActInvocation, CacheVolume, act_artifact},
+    engine::{ACT_VERSION, ActArtifact, ActInvocation, CacheVolume},
     limits::EngineConfig,
+    pins::host_act_artifact,
     spare::SparePlan,
 };
 use super::*;
@@ -58,7 +59,7 @@ impl CiRuntime {
     /// The engine spec under `config`: the pinned act build for this host,
     /// limits sized from the host engine, and the machine-wide cache volume.
     pub(super) async fn engine_spec(&self, config: EngineConfig) -> Result<EngineSpec, String> {
-        let act = act_artifact(std::env::consts::ARCH)
+        let act = host_act_artifact()
             .ok_or("no pinned act build or engine image for this host architecture")?;
         let registry_id = self
             .registry

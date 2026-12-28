@@ -132,13 +132,17 @@ fn enabled(desktop: &str, wayland: bool, script: bool, config: &str) -> bool {
 }
 
 fn installed_configuration() -> bool {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+    use bosn_service::env_key::EnvKey;
+
+    let Some(home) = EnvKey::Home.read_os().map(PathBuf::from) else {
         return false;
     };
-    let data = std::env::var_os("XDG_DATA_HOME")
+    let data = EnvKey::XdgDataHome
+        .read_os()
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".local/share"));
-    let config = std::env::var_os("XDG_CONFIG_HOME")
+    let config = EnvKey::XdgConfigHome
+        .read_os()
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));
     let mut text = String::new();
@@ -149,8 +153,8 @@ fn installed_configuration() -> bool {
         return false;
     }
     enabled(
-        &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
-        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        &EnvKey::XdgCurrentDesktop.read().unwrap_or_default(),
+        EnvKey::WaylandDisplay.is_set(),
         data.join("kwin/scripts/bosn-widget-corner/contents/code/main.js")
             .is_file(),
         &text,

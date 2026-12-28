@@ -1,6 +1,71 @@
 //! `bosn setup`: plan, prepare, task, ensure, adopt, reconcile, stop-retired, done.
 
+use serde::Serialize;
+
 use super::*;
+
+#[derive(Serialize)]
+struct CliErrorOutput<'a> {
+    action: &'a str,
+    error: &'static str,
+}
+
+#[derive(Serialize)]
+struct SetupJobSubmittedOutput {
+    action: &'static str,
+    submitted: bool,
+    job_id: u64,
+}
+
+#[derive(Serialize)]
+struct SetupReconcileRecordOutput {
+    id: String,
+    name: String,
+    generation: String,
+    drift: bosn_service::SetupReconcileDrift,
+}
+
+#[derive(Serialize)]
+struct SetupReconcilePreviewOutput {
+    action: &'static str,
+    preview_only: bool,
+    next: Option<u64>,
+    records: Vec<SetupReconcileRecordOutput>,
+}
+
+#[derive(Serialize)]
+struct SetupReconcileRepairOutput {
+    action: &'static str,
+    repaired: bool,
+    already_repaired: bool,
+}
+
+#[derive(Serialize)]
+struct SetupStopRetiredOutput {
+    action: &'static str,
+    stopped: bool,
+    already_stopped: bool,
+}
+
+#[derive(Serialize)]
+struct SetupAdoptOutput {
+    action: &'static str,
+    adopted: bool,
+}
+
+#[derive(Serialize)]
+struct SetupDoneOutput {
+    action: &'static str,
+    uses_completed: u64,
+    resources_completed: u64,
+}
+
+fn print_serialized<T: Serialize>(payload: &T) {
+    println!(
+        "{}",
+        serde_json::to_string(payload).expect("typed CLI output serializes")
+    );
+}
 
 pub(crate) fn run_setup(mut arguments: impl Iterator<Item = std::ffi::OsString>) {
     match arguments.next().as_deref() {
@@ -41,16 +106,27 @@ pub(crate) fn run_setup_reconcile(mut arguments: impl Iterator<Item = std::ffi::
             })
     });
     match result {
-        Some(page) => println!(
-            "{}",
-            json!({"action":"setup_reconcile_preview","preview_only":true,"next":page.next,"records":page.records.into_iter().map(|v| json!({"id":v.id,"name":v.name,"generation":v.generation,"drift":v.drift})).collect::<Vec<_>>() })
-        ),
+        Some(page) => print_serialized(&SetupReconcilePreviewOutput {
+            action: "setup_reconcile_preview",
+            preview_only: true,
+            next: page.next,
+            records: page
+                .records
+                .into_iter()
+                .map(|v| SetupReconcileRecordOutput {
+                    id: v.id,
+                    name: v.name,
+                    generation: v.generation,
+                    drift: v.drift,
+                })
+                .collect(),
+        }),
         None => {
             if json_output {
-                println!(
-                    "{}",
-                    json!({"action":"setup_reconcile_preview","error":"daemon unavailable or request failed"})
-                );
+                print_serialized(&CliErrorOutput {
+                    action: "setup_reconcile_preview",
+                    error: "daemon unavailable or request failed",
+                });
             } else {
                 eprintln!("bosn setup reconcile preview: daemon unavailable or request failed");
             }
@@ -112,16 +188,17 @@ pub(crate) fn run_setup_reconcile_repair_missing(
             })
     });
     match result {
-        Some(result) => println!(
-            "{}",
-            json!({"action":"setup_reconcile_repair_missing","repaired":result.repaired,"already_repaired":result.already_repaired})
-        ),
+        Some(result) => print_serialized(&SetupReconcileRepairOutput {
+            action: "setup_reconcile_repair_missing",
+            repaired: result.repaired,
+            already_repaired: result.already_repaired,
+        }),
         None => {
             if json_output {
-                println!(
-                    "{}",
-                    json!({"action":"setup_reconcile_repair_missing","error":"daemon unavailable or request failed"})
-                );
+                print_serialized(&CliErrorOutput {
+                    action: "setup_reconcile_repair_missing",
+                    error: "daemon unavailable or request failed",
+                });
             } else {
                 eprintln!(
                     "bosn setup reconcile repair-missing: daemon unavailable or request failed"
@@ -184,16 +261,17 @@ pub(crate) fn run_setup_stop_retired(mut arguments: impl Iterator<Item = std::ff
             })
     });
     match result {
-        Some(result) => println!(
-            "{}",
-            json!({"action":"setup_stop_retired","stopped":result.stopped,"already_stopped":result.already_stopped})
-        ),
+        Some(result) => print_serialized(&SetupStopRetiredOutput {
+            action: "setup_stop_retired",
+            stopped: result.stopped,
+            already_stopped: result.already_stopped,
+        }),
         None => {
             if json_output {
-                println!(
-                    "{}",
-                    json!({"action":"setup_stop_retired","error":"daemon unavailable or request failed"})
-                );
+                print_serialized(&CliErrorOutput {
+                    action: "setup_stop_retired",
+                    error: "daemon unavailable or request failed",
+                });
             } else {
                 eprintln!("bosn setup stop-retired: daemon unavailable or request failed");
             }
@@ -240,10 +318,10 @@ pub(crate) fn run_setup_adopt(arguments: impl Iterator<Item = std::ffi::OsString
                 .and_then(|runtime| runtime.run(client.setup_adopt(request)).ok())
         });
     match result {
-        Some(value) => println!(
-            "{}",
-            json!({"action":"setup_adopt","adopted":value.adopted})
-        ),
+        Some(value) => print_serialized(&SetupAdoptOutput {
+            action: "setup_adopt",
+            adopted: value.adopted,
+        }),
         None => setup_ensure_failure(invocation.json),
     }
 }
@@ -296,10 +374,11 @@ pub(crate) fn run_setup_prepare(arguments: impl Iterator<Item = std::ffi::OsStri
         Err(_) => setup_prepare_failure(),
     };
     if invocation.json {
-        println!(
-            "{}",
-            json!({"action": "setup_prepare", "submitted": true, "job_id": job_id})
-        );
+        print_serialized(&SetupJobSubmittedOutput {
+            action: "setup_prepare",
+            submitted: true,
+            job_id,
+        });
     } else {
         println!("setup prepare submitted");
         println!("job_id: {job_id}");
@@ -328,10 +407,11 @@ pub(crate) fn run_setup_task(arguments: impl Iterator<Item = std::ffi::OsString>
         Err(_) => setup_task_failure(invocation.json),
     };
     if invocation.json {
-        println!(
-            "{}",
-            json!({"action": "setup_task", "submitted": true, "job_id": job_id})
-        );
+        print_serialized(&SetupJobSubmittedOutput {
+            action: "setup_task",
+            submitted: true,
+            job_id,
+        });
     } else {
         println!("setup task submitted");
         println!("job_id: {job_id}");
@@ -368,10 +448,11 @@ pub(crate) fn run_setup_app_task(arguments: impl Iterator<Item = std::ffi::OsStr
         Err(_) => setup_task_failure(invocation.json),
     };
     if invocation.json {
-        println!(
-            "{}",
-            json!({"action": "setup_app_task", "submitted": true, "job_id": job_id})
-        );
+        print_serialized(&SetupJobSubmittedOutput {
+            action: "setup_app_task",
+            submitted: true,
+            job_id,
+        });
     } else {
         println!("setup app task submitted");
         println!("job_id: {job_id}");
@@ -401,10 +482,11 @@ pub(crate) fn run_setup_ensure(arguments: impl Iterator<Item = std::ffi::OsStrin
         Err(_) => setup_ensure_failure(invocation.json),
     };
     if invocation.json {
-        println!(
-            "{}",
-            json!({"action": "setup_ensure", "submitted": true, "job_id": job_id})
-        );
+        print_serialized(&SetupJobSubmittedOutput {
+            action: "setup_ensure",
+            submitted: true,
+            job_id,
+        });
     } else {
         println!("setup ensure submitted");
         println!("job_id: {job_id}");
@@ -449,16 +531,17 @@ pub(crate) fn run_setup_done(mut arguments: impl Iterator<Item = std::ffi::OsStr
             .and_then(|runtime| runtime.run(client.setup_done(workspace, true)).ok())
     });
     match result {
-        Some(result) => println!(
-            "{}",
-            json!({"action":"setup_done","uses_completed":result.uses_completed,"resources_completed":result.resources_completed})
-        ),
+        Some(result) => print_serialized(&SetupDoneOutput {
+            action: "setup_done",
+            uses_completed: result.uses_completed,
+            resources_completed: result.resources_completed,
+        }),
         None => {
             if json_output {
-                println!(
-                    "{}",
-                    json!({"action":"setup_done","error":"daemon unavailable or request failed"})
-                );
+                print_serialized(&CliErrorOutput {
+                    action: "setup_done",
+                    error: "daemon unavailable or request failed",
+                });
             } else {
                 eprintln!("bosn setup done: daemon unavailable or request failed");
             }

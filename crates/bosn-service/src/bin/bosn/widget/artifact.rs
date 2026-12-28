@@ -5,7 +5,33 @@ use std::{io, path::PathBuf, time::Duration};
 use kernal_api::{archive, hash::Sha256Hasher, http, platform::fs};
 use serde::Deserialize;
 
-const TARGET: &str = "x86_64-unknown-linux-gnu";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WidgetTarget {
+    LinuxX86_64,
+    Unsupported,
+}
+impl WidgetTarget {
+    fn current() -> Self {
+        let target = kernal_api::platform::host::process_target();
+        match (target.os, target.architecture) {
+            ("linux", "x86_64") => Self::LinuxX86_64,
+            _ => Self::Unsupported,
+        }
+    }
+    fn parse(raw: &str) -> Self {
+        match raw {
+            "x86_64-unknown-linux-gnu" => Self::LinuxX86_64,
+            _ => Self::Unsupported,
+        }
+    }
+    const fn triple(self) -> Option<&'static str> {
+        match self {
+            Self::LinuxX86_64 => Some("x86_64-unknown-linux-gnu"),
+            Self::Unsupported => None,
+        }
+    }
+}
+
 const MAX_BINARY: u64 = 256 << 20;
 const API: &str = "https://api.github.com/repos/forge-ci/bosn";
 
@@ -51,7 +77,7 @@ struct Manifest {
 }
 
 pub fn installed_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
+    let home = bosn_core::env_key::EnvKey::Home.read_os()?;
     Some(
         PathBuf::from(home)
             .join(".local/share/bosn/widget")
@@ -116,7 +142,7 @@ fn validate_payload(
     if manifest.schema != 1
         || manifest.version != version
         || manifest.source_sha != source
-        || manifest.target != TARGET
+        || WidgetTarget::parse(&manifest.target) != WidgetTarget::LinuxX86_64
         || !hex(source, 40)
     {
         return Err(invalid("desktop release source/version/target mismatch"));
@@ -207,7 +233,10 @@ async fn install_release(destination: PathBuf) -> io::Result<PathBuf> {
     if release.tag_name != tag || release.draft || release.prerelease {
         return Err(invalid("matching stable desktop release is unavailable"));
     }
-    let name = format!("bosn-widget-{tag}-{TARGET}.tar.gz");
+    let target_triple = WidgetTarget::LinuxX86_64
+        .triple()
+        .ok_or_else(|| invalid("unsupported desktop release target"))?;
+    let name = format!("bosn-widget-{tag}-{target_triple}.tar.gz");
     let expected = asset(&release, &name)?;
     let commit: Commit =
         serde_json::from_slice(&download(&format!("{API}/commits/{tag}"), 1 << 20).await?)
@@ -232,8 +261,7 @@ async fn install_release(destination: PathBuf) -> io::Result<PathBuf> {
 }
 
 pub fn install() -> io::Result<PathBuf> {
-    let target = kernal_api::platform::host::process_target();
-    if target.os != "linux" || target.architecture != "x86_64" {
+    if WidgetTarget::current() != WidgetTarget::LinuxX86_64 {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "published desktop installer supports Linux x86_64",

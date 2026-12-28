@@ -1,5 +1,5 @@
 //! Frozen helper process and mount profiles used during cleanup/adoption.
-use super::{Config, Helper, HostConfig, Mount};
+use super::{Config, Helper, HostConfig, Mount, MountKind, RestartPolicyName};
 use bosn_registry::cache_helper::{CacheHelperIntent, CacheHelperRole};
 use std::collections::BTreeMap;
 
@@ -189,7 +189,7 @@ fn one_mount(mounts: &[Mount], volume: &str, target: &str, writable: bool) -> bo
     let [mount] = mounts else {
         return false;
     };
-    mount.kind == "volume"
+    mount.kind == MountKind::Volume
         && mount.name == volume
         && mount.destination == target
         && mount.rw == writable
@@ -198,7 +198,7 @@ fn exact_mount(mounts: &[Mount], volume: &str, target: &str) -> bool {
     mounts
         .iter()
         .filter(|mount| {
-            mount.kind == "volume"
+            mount.kind == MountKind::Volume
                 && mount.name == volume
                 && mount.destination == target
                 && mount.rw
@@ -232,10 +232,9 @@ fn recovery_isolation(host: &HostConfig, release: bool) -> bool {
         && host.init == Some(false)
         && host.pid_mode.as_deref() == Some("")
         && host.auto_remove == Some(true)
-        && host
-            .restart_policy
-            .as_ref()
-            .is_some_and(|policy| policy.name == "no" && policy.maximum_retry_count == 0)
+        && host.restart_policy.as_ref().is_some_and(|policy| {
+            policy.name == RestartPolicyName::No && policy.maximum_retry_count == 0
+        })
 }
 
 // The kernel needs writable backing upper/work for mounting; the producer
@@ -244,7 +243,7 @@ fn exact_source_bind(mounts: &[Mount], source: &str) -> bool {
     mounts
         .iter()
         .filter(|mount| {
-            mount.kind == "bind"
+            mount.kind == MountKind::Bind
                 && mount.name.is_empty()
                 && mount.source.as_deref() == Some(source)
                 && mount.destination == "/var/lib/docker"
@@ -264,12 +263,14 @@ fn volume_seed_matches(row: &Helper, volume: &str, source: &str, destination: &s
                 && mounts.get("/var/lib/docker").map(String::as_str)
                     == Some(bosn_registry::cache_helper::VOLUME_SEED_TMPFS)
         })
-        && row
-            .mounts
-            .iter()
-            .any(|m| m.kind == "volume" && m.name == source && m.destination == "/source" && !m.rw)
         && row.mounts.iter().any(|m| {
-            m.kind == "volume" && m.name == destination && m.destination == "/destination" && m.rw
+            m.kind == MountKind::Volume && m.name == source && m.destination == "/source" && !m.rw
+        })
+        && row.mounts.iter().any(|m| {
+            m.kind == MountKind::Volume
+                && m.name == destination
+                && m.destination == "/destination"
+                && m.rw
         })
         && row.config.entrypoint.as_deref() == Some(&["/bin/sh".into()])
         && row.config.arguments.as_deref()
@@ -287,15 +288,14 @@ fn overlay_source_matches(row: &Helper, volume: &str, source: &str) -> bool {
     !row.host_config.privileged
         && row.mounts.len() == 2
         && row.mounts.iter().any(|m| {
-            m.kind == "bind"
+            m.kind == MountKind::Bind
                 && m.source.as_deref() == Some(source)
                 && m.destination == "/lower"
                 && !m.rw
         })
-        && row
-            .mounts
-            .iter()
-            .any(|m| m.kind == "volume" && m.name == volume && m.destination == "/upper" && m.rw)
+        && row.mounts.iter().any(|m| {
+            m.kind == MountKind::Volume && m.name == volume && m.destination == "/upper" && m.rw
+        })
         && row.config.entrypoint.as_deref() == Some(&["/bin/sh".into()])
         && row.config.arguments.as_deref()
             == Some(&[

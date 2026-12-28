@@ -7,6 +7,8 @@ import argparse
 import json
 import re
 import subprocess
+from collections.abc import Mapping
+from enum import Enum
 from pathlib import Path
 
 # The widget is its own Cargo workspace (excluded from the root one), so no
@@ -15,39 +17,117 @@ from pathlib import Path
 WIDGET_PATHS = ("crates/bosn-widget/",)
 
 
-def select(
-    event_name: str,
-    payload: dict,
-    manual_tier: str = "minimal",
+class CiTier(Enum):
+    MINIMAL = "minimal"
+    TEST = "test"
+    FULL = "full"
+
+
+class GithubEvent(Enum):
+    WORKFLOW_DISPATCH = "workflow_dispatch"
+    PUSH = "push"
+    SCHEDULE = "schedule"
+    PULL_REQUEST = "pull_request"
+    MERGE_GROUP = "merge_group"
+    OTHER = "other"
+
+
+class TierLabel(Enum):
+    CI_FULL = "ci-full"
+    CI_TEST = "ci-test"
+    CI_WIDGET = "ci-widget"
+
+
+def parse_tier(raw: str) -> CiTier:  # stringly: edge
+    for member in CiTier:
+        if member.value == raw:
+            return member
+    raise ValueError(f"invalid manual CI tier: {raw}")
+
+
+def tier_wire(tier: CiTier) -> str:  # stringly: edge
+    return tier.value
+
+
+def parse_event(raw: str) -> GithubEvent:  # stringly: edge
+    for member in GithubEvent:
+        if member.value == raw:
+            return member
+    return GithubEvent.OTHER
+
+
+def _extract_pr_labels(payload: Mapping[str, object]) -> frozenset[TierLabel]:  # stringly: edge
+    pr = payload.get("pull_request")
+    if not isinstance(pr, Mapping):
+        return frozenset()
+    raw_labels = pr.get("labels")
+    if not isinstance(raw_labels, list):
+        return frozenset()
+    found: set[TierLabel] = set()
+    by_wire = {member.value: member for member in TierLabel}
+    for entry in raw_labels:
+        if isinstance(entry, Mapping):
+            name = entry.get("name")
+            if isinstance(name, str) and name in by_wire:
+                found.add(by_wire[name])
+    return frozenset(found)
+
+
+def select_tier(
+    event: GithubEvent,
+    labels: frozenset[TierLabel],
+    manual_tier: CiTier = CiTier.MINIMAL,
     manual_sha: str = "",
-) -> str:
-    if event_name == "workflow_dispatch":
-        if manual_tier not in {"minimal", "test", "full"}:
-            raise ValueError(f"invalid manual CI tier: {manual_tier}")
-        if manual_tier == "full" and not re.fullmatch(r"[0-9a-fA-F]{40}", manual_sha):
+) -> CiTier:
+    if event is GithubEvent.WORKFLOW_DISPATCH:
+        if manual_tier is CiTier.FULL and not re.fullmatch(r"[0-9a-fA-F]{40}", manual_sha):
             raise ValueError("full manual CI requires a 40-character commit_sha")
         return manual_tier
     # Main pushes and the nightly schedule run the expensive tier, so it is
     # reached without a hand dispatch; PRs and the merge queue stay cheap.
-    if event_name in {"push", "schedule"}:
-        return "full"
-    if event_name == "pull_request":
-        labels = {label["name"] for label in payload["pull_request"].get("labels", [])}
-        if "ci-full" in labels:
-            return "full"
-        if "ci-test" in labels:
-            return "test"
-    return "minimal"
+    if event in (GithubEvent.PUSH, GithubEvent.SCHEDULE):
+        return CiTier.FULL
+    if event is GithubEvent.PULL_REQUEST:
+        if TierLabel.CI_FULL in labels:
+            return CiTier.FULL
+        if TierLabel.CI_TEST in labels:
+            return CiTier.TEST
+    return CiTier.MINIMAL
 
 
-def diff_base(event_name: str, payload: dict) -> str:
+def has_widget_label(event: GithubEvent, labels: frozenset[TierLabel]) -> bool:
+    return event is GithubEvent.PULL_REQUEST and TierLabel.CI_WIDGET in labels
+
+
+def select(  # stringly: edge
+    event_name: str,
+    payload: Mapping[str, object],
+    manual_tier: str = "minimal",
+    manual_sha: str = "",
+) -> str:
+    event = parse_event(event_name)
+    labels = _extract_pr_labels(payload)
+    parsed_manual = (
+        parse_tier(manual_tier) if event is GithubEvent.WORKFLOW_DISPATCH else CiTier.MINIMAL
+    )
+    return tier_wire(select_tier(event, labels, parsed_manual, manual_sha))
+
+
+def diff_base(event_name: str, payload: Mapping[str, object]) -> str:  # stringly: edge
     """The commit a PR or main push is compared against; empty when none."""
-    if event_name == "pull_request":
-        return payload["pull_request"]["base"]["sha"]
-    if event_name == "merge_group":
-        return payload["merge_group"]["base_sha"]
-    if event_name == "push":
-        before = payload.get("before", "")
+    event = parse_event(event_name)
+    if event is GithubEvent.PULL_REQUEST:
+        pr = payload["pull_request"]
+        assert isinstance(pr, Mapping)
+        base = pr["base"]
+        assert isinstance(base, Mapping)
+        return str(base["sha"])
+    if event is GithubEvent.MERGE_GROUP:
+        mg = payload["merge_group"]
+        assert isinstance(mg, Mapping)
+        return str(mg["base_sha"])
+    if event is GithubEvent.PUSH:
+        before = str(payload.get("before") or "")
         return "" if not before or set(before) == {"0"} else before
     return ""
 
@@ -87,15 +167,25 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     payload = json.loads(args.payload.read_text())
-    tier = select(args.event, payload, args.manual_tier, args.manual_sha)
+    event = parse_event(args.event)
+    labels = _extract_pr_labels(payload)
+    parsed_manual = (
+        parse_tier(args.manual_tier) if event is GithubEvent.WORKFLOW_DISPATCH else CiTier.MINIMAL
+    )
+    tier = select_tier(event, labels, parsed_manual, args.manual_sha)
     base = diff_base(args.event, payload)
-    widget = tier == "full" or (bool(base) and selects_widget(base))
+    widget = (
+        tier is CiTier.FULL
+        or has_widget_label(event, labels)
+        or (bool(base) and selects_widget(base))
+    )
+    tier_name = tier_wire(tier)
     with args.output.open("a") as output:
-        output.write(f"tier={tier}\n")
-        output.write(f"test={'true' if tier in {'test', 'full'} else 'false'}\n")
-        output.write(f"full={'true' if tier == 'full' else 'false'}\n")
+        output.write(f"tier={tier_name}\n")
+        output.write(f"test={'true' if tier in (CiTier.TEST, CiTier.FULL) else 'false'}\n")
+        output.write(f"full={'true' if tier is CiTier.FULL else 'false'}\n")
         output.write(f"widget={'true' if widget else 'false'}\n")
-    print(f"Bosn CI tier: {tier}; widget lane: {widget}")
+    print(f"Bosn CI tier: {tier_name}; widget lane: {widget}")
 
 
 if __name__ == "__main__":
