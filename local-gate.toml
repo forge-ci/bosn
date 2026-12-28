@@ -6,7 +6,7 @@
 # Local-Gate and per-gate Ci-Attestation trailers. Bosn supplies raw receipts.
 [gate]
 # Validate source and build test binaries on the host. CI executes the tests.
-run = ["soldr", "lint", "rust", "--check", "--locked", "--features", "bosn-python/embedded-python-tests"]
+run = ["soldr", "lint", "--check", "--locked", "--features", "bosn-python/embedded-python-tests"]
 verify = "ci.yml:verify"
 # cancel-superseded (GEN-022, ci.yml#409) runs only on merge_group, first, with no `needs:`.
 verify-exempt = ["ci-pre", "cancel-superseded"]
@@ -16,13 +16,14 @@ mode = "enforce"
 # guards stay (tests/conftest.py, ci/test_guard.sh refuse a bare host); CI
 # and `bosn run --task test` run the suites.
 
-# Lint never runs under bosn; soldr lint only (GATE-016): the remote `lint`
-# job runs this exact host soldr lane command — rustfmt and Clippy plus its
-# Cargo.toml extras (boundary, ruff, basedpyright, and the repository guards).
+# Lint never runs under bosn; soldr lint only (GATE-016, forge-ci/ci.yml#775):
+# the remote `lint` job runs this exact host soldr lane command — rustfmt,
+# Clippy, and Python (Ruff + basedpyright) via `steps = ["fmt", "clippy", "python"]`,
+# plus Cargo.toml extras (kernal-api boundary and repository guards).
 # Widget linting runs in the path-selected `widget` job; cross-target wheel
 # checks run in the parallel `cross-check` job (forge-ci/ci.yml#758).
 [gate.lanes.lint]
-run = ["soldr", "lint", "rust", "--check", "--locked", "--features", "bosn-python/embedded-python-tests"]
+run = ["soldr", "lint", "--check", "--locked", "--features", "bosn-python/embedded-python-tests"]
 tools = ["soldr", "uv", "uvx", "python3"]
 
 # Read from the PR base; changed policy/workflow surfaces, missing proof,
