@@ -7,7 +7,7 @@ pass `--no-cache` to bypass the fingerprint cache.
 
 Modes:
 - default (`./lint` / `python3 ci/lint.py`): checks `zccache fp`, then runs workspace
-  `soldr lint` (which executes rustfmt, Clippy, Ruff, basedpyright, kernal-api boundary,
+  `soldr lint` (which executes rustfmt, Clippy, Ruff, pyrighter, kernal-api boundary,
   and `--no-soldr` repository guards), widget rustfmt via `soldr lint --only fmt`, and
   widget locked metadata resolution.
 - `--no-rust`: runs Python linting via `soldr lint python --check` plus repository guards.

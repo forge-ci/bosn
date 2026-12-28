@@ -117,9 +117,24 @@ too_many_lines = "warn"
 # findings main already has. An `extra` may not re-enter soldr
 # (SOLDR_REENTRANCY_GUARD), so the widget crate the workspace excludes is its
 # own `widget` job / `--manifest-path crates/bosn-widget/Cargo.toml` invocation.
+# soldr's built-in `basedpyright` step is disabled while pyrighter runs as a
+# managed `soldr lint` extra (forge-ci/pyrighter#8/#14).
 [workspace.metadata.soldr.lint]
 steps = ["fmt", "clippy", "python"]
+python = { basedpyright = { mode = "off" } }
 extra = [
   ["python3", "ci/verify_kernel_boundary.py"],
   ["uv", "run", "--no-project", "--with", "pyyaml==6.0.2", "python", "ci/lint.py", "--no-soldr"],
+  [
+    "uvx",
+    "--from",
+    "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+    "--with",
+    "pyyaml==6.0.2",
+    "--with",
+    "pytest>=8.0",
+    "pyrighter",
+    "--baselinemode",
+    "lock",
+  ],
 ]

@@ -5,7 +5,7 @@ attestations from source-bound Bosn workflow receipts. This helper only runs
 individual diagnostic commands and never proves or stamps a gate pass.
 
 - lint: the attested host soldr lanes `lint` and `lint-widget`. Lint never
-  runs under bosn; `soldr lint` only: rustfmt, Clippy, Ruff, and basedpyright
+  runs under bosn; `soldr lint` only: rustfmt, Clippy, Ruff, and pyrighter
   (`steps = ["fmt", "clippy", "python"]`), plus Cargo.toml extras (kernal-api
   boundary and repository guards).
 - py-static: Python linting via `soldr lint python --check`.
@@ -31,7 +31,7 @@ from _env import EnvKey
 ROOT = Path(__file__).resolve().parent.parent
 
 # The forge-ci/ci.yml commit whose ci-lint this repository's gate is checked by.
-CI_LINT = "git+https://github.com/forge-ci/ci.yml@8774959be58a4cc1cd1c1dd006616a50103ff8ba"
+CI_LINT = "git+https://github.com/forge-ci/ci.yml@9b4a79f6e37f49f4ac8e4df126127e19fcaeb848"
 
 PY = ["uv", "run", "--no-project", "--python", "3.13", "--with", "pyyaml==6.0.2", "python"]
 

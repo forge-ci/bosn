@@ -33,11 +33,11 @@ def test_lint_driver_has_no_standalone_linters() -> None:
             assert check[2] == "metadata", check
     for guard in lint.guard_checks():
         joined = " ".join(guard)
-        for forbidden in ("ruff", "basedpyright", "clippy", "cargo fmt", "soldr"):
+        for forbidden in ("ruff", "basedpyright", "pyrighter", "clippy", "cargo fmt", "soldr"):
             assert forbidden not in joined, (forbidden, guard)
     settings = json.loads((ROOT / ".clud" / "settings.json").read_text(encoding="utf-8"))
     for command in settings["pr_checks"]["commands"]:
-        for forbidden in ("ruff", "basedpyright", "cargo clippy", "cargo fmt"):
+        for forbidden in ("ruff", "basedpyright", "pyrighter", "cargo clippy", "cargo fmt"):
             assert forbidden not in command, (forbidden, command)
 
 

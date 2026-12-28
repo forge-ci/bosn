@@ -1,7 +1,7 @@
 # Shared CI tool policy for Bosn (forge-ci/ci.yml#362).
 # Run from a clean committed tree before pushing (./push runs it through
 # prooft, ci/push_gate.py):
-# uvx --from git+https://github.com/forge-ci/ci.yml@8774959be58a4cc1cd1c1dd006616a50103ff8ba ci-lint local-gate run
+# uvx --from git+https://github.com/forge-ci/ci.yml@9b4a79f6e37f49f4ac8e4df126127e19fcaeb848 ci-lint local-gate run
 # The shared verifier proves source checks and provider identity, then writes
 # Local-Gate and per-gate Ci-Attestation trailers. Bosn supplies raw receipts.
 [gate]
@@ -18,7 +18,7 @@ mode = "enforce"
 
 # Lint never runs under bosn; soldr lint only (GATE-016, forge-ci/ci.yml#775):
 # the remote `lint` job runs this exact host soldr lane command — rustfmt,
-# Clippy, and Python (Ruff + basedpyright) via `steps = ["fmt", "clippy", "python"]`,
+# Clippy, and Python (Ruff + pyrighter) via `steps = ["fmt", "clippy", "python"]`,
 # plus Cargo.toml extras (kernal-api boundary and repository guards).
 # Widget linting runs in the path-selected `widget` job; cross-target wheel
 # checks run in the parallel `cross-check` job (forge-ci/ci.yml#758).
