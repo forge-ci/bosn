@@ -58,7 +58,7 @@ def test_the_push_attests_validation_without_test_execution() -> None:
     assert list(definition["jobs"]) == ["ci.yml:lint"]
     assert definition["lanes"] == {"lint": {"stage": "lint", "run": ["python3", "ci/push_gate.py"]}}
     push = (ROOT / "push").read_text(encoding="utf-8")
-    assert '"prooft", "--push", *sys.argv[1:]' in push
+    assert '"prooft", "--push", *forwarded' in push
     for flag in ("--test", "--no-lint"):
         assert flag not in push, flag
 

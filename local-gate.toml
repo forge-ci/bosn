@@ -16,51 +16,14 @@ mode = "enforce"
 # guards stay (tests/conftest.py, ci/test_guard.sh refuse a bare host); CI
 # and `bosn run --task test` run the suites.
 
-# Lint never runs under bosn; soldr lint only (GATE-016): every lint step
-# lives in the remote `lint` job, which the two host soldr lanes below run as
-# the same commands and attest. `lint` is
-# rustfmt and Clippy plus its Cargo.toml extras (boundary, ruff, basedpyright, the
-# repository guards); `lint-widget` is the widget
-# crate the workspace excludes.
+# Lint never runs under bosn; soldr lint only (GATE-016): the remote `lint`
+# job runs this exact host soldr lane command — rustfmt and Clippy plus its
+# Cargo.toml extras (boundary, ruff, basedpyright, and the repository guards).
+# Widget linting runs in the path-selected `widget` job; cross-target wheel
+# checks run in the parallel `cross-check` job (forge-ci/ci.yml#758).
 [gate.lanes.lint]
 run = ["soldr", "lint", "rust", "--check", "--locked", "--features", "bosn-python/embedded-python-tests"]
 tools = ["soldr", "uv", "uvx", "python3"]
-
-[gate.lanes.lint-widget]
-run = ["soldr", "lint", "rust", "--check", "--locked", "--manifest-path", "crates/bosn-widget/Cargo.toml"]
-tools = ["soldr"]
-
-[gate.lanes.check]
-run = ["soldr", "cargo", "check", "--workspace", "--all-targets", "--locked", "--features", "bosn-python/embedded-python-tests"]
-tools = ["soldr"]
-
-[gate.lanes.link-workspace-targets]
-run = ["soldr", "cargo", "test", "--workspace", "--all-targets", "--locked", "--features", "bosn-python/embedded-python-tests", "--no-run"]
-tools = ["soldr"]
-
-[gate.lanes.link-widget-targets]
-run = ["soldr", "cargo", "test", "--locked", "--manifest-path", "crates/bosn-widget/Cargo.toml", "--no-run"]
-tools = ["soldr"]
-
-[gate.lanes.check-wheel-linux]
-run = ["soldr", "cargo", "check", "--release", "--locked", "-p", "bosn-python", "--features", "wheel", "--lib", "--bin", "bosn-native", "--target", "x86_64-unknown-linux-gnu"]
-tools = ["soldr"]
-
-[gate.lanes.check-wheel-windows]
-run = ["soldr", "cargo", "check", "--release", "--locked", "-p", "bosn-python", "--features", "wheel", "--lib", "--bin", "bosn-native", "--target", "x86_64-pc-windows-msvc", "--config", "env.PYO3_CROSS_PYTHON_VERSION=\"3.10\""]
-tools = ["soldr"]
-
-[gate.lanes.check-wheel-darwin-x64]
-run = ["soldr", "cargo", "check", "--release", "--locked", "-p", "bosn-python", "--features", "wheel", "--lib", "--bin", "bosn-native", "--target", "x86_64-apple-darwin", "--config", "env.PYO3_CROSS_PYTHON_VERSION=\"3.10\"", "--config", "env.MACOSX_DEPLOYMENT_TARGET=\"10.12\""]
-tools = ["soldr"]
-
-[gate.lanes.check-wheel-darwin-arm64]
-run = ["soldr", "cargo", "check", "--release", "--locked", "-p", "bosn-python", "--features", "wheel", "--lib", "--bin", "bosn-native", "--target", "aarch64-apple-darwin", "--config", "env.PYO3_CROSS_PYTHON_VERSION=\"3.10\"", "--config", "env.MACOSX_DEPLOYMENT_TARGET=\"11.0\""]
-tools = ["soldr"]
-
-[gate.lanes.link-windows-daemon-target]
-run = ["soldr", "cargo", "test", "--locked", "-p", "bosn-service", "--bin", "bosn", "--target", "x86_64-pc-windows-msvc", "--no-run"]
-tools = ["soldr"]
 
 # Read from the PR base; changed policy/workflow surfaces, missing proof,
 # forks, full labels and audit samples fail closed to ordinary remote checks.
@@ -68,5 +31,5 @@ tools = ["soldr"]
 [gate.trust]
 mode = "enforce"
 skip = ["ci.yml:lint"]
-covered-by = { "ci.yml:lint" = ["lint", "lint-widget", "check", "link-workspace-targets", "link-widget-targets", "check-wheel-linux", "check-wheel-windows", "check-wheel-darwin-x64", "check-wheel-darwin-arm64", "link-windows-daemon-target"] }
+covered-by = { "ci.yml:lint" = ["lint"] }
 surfaces = []

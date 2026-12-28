@@ -32,37 +32,13 @@ env:
   PR_CACHE_TAG: ${{ github.event_name == 'pull_request' && format('-pr-{0}', github.event.pull_request.number) || '' }}
 
 jobs:
-  pool:
-    name: Check Dell pool availability
-    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
-    timeout-minutes: 2
-    permissions: {}
-    outputs:
-      pool-unavailable: ${{ steps.signal.outputs.pool-unavailable }}
-    steps:
-      - name: Check Signal for a Dell pool outage
-        id: signal
-        if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        env:
-          FLEET_ORG: ${{ github.repository_owner }}
-          FLEET_LABELS: ${{ vars.FORGE_POOL_LABELS }}
-        # soldr#4421 reports unavailable only when no matching dispatcher is online and undrained.
-        run: |
-          if curl --fail --silent --show-error --max-time 10 \
-              -o "$RUNNER_TEMP/fleet_route.py" \
-              https://raw.githubusercontent.com/forge-ci/soldr/ba0886d12539ce9f98cd41cbe4c9ed86366a187c/.github/scripts/fleet_route.py; then
-            python3 "$RUNNER_TEMP/fleet_route.py" || echo "::warning::Signal status unknown; queueing on forge-pool"
-          else
-            echo "::warning::Signal status unknown; queueing on forge-pool"
-          fi
-
   attestations:
-    needs: pool
     name: Publish ci-attestations
     if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.pool.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 2
+    # Uses actions/cache/save (not on the forge-quick allowlist), so stay on
+    # hosted ubuntu-24.04 instead of consuming a Dell Rust pool slot (CMP-06).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -131,10 +107,9 @@ jobs:
           key: ${{ steps.att.outputs.stem_6 }}${{ env.PR_CACHE_TAG }}
 
   cache-maint:
-    needs: pool
     name: Cache janitor
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.pool.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     # One sweep at a time, repo-wide; a running sweep is never cancelled.
     concurrency:
@@ -145,13 +120,13 @@ jobs:
       contents: read
     steps:
       # The janitor reads only ci.toml from this repository.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: ci.toml
           sparse-checkout-cone-mode: false
       # Newer than the verify pin: it knows setup-soldr's ancestor-build family.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: forge-ci/ci.yml
           ref: 41fcbca60a7901c8707411c4abf4d0b41dd71426
