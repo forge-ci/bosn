@@ -185,6 +185,56 @@ pub struct ManifestVolumeGcApplyResult {
     pub reconciled_missing: bool,
 }
 
+/// Closed-set drift classification for a managed setup container (STR-01).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupReconcileDrift {
+    MatchingRunning,
+    MatchingStopped,
+    Missing,
+    NameMismatch,
+    LabelMismatch,
+    ImageMismatch,
+    InspectError,
+    Unknown,
+}
+
+impl SetupReconcileDrift {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MatchingRunning => "matching_running",
+            Self::MatchingStopped => "matching_stopped",
+            Self::Missing => "missing",
+            Self::NameMismatch => "name_mismatch",
+            Self::LabelMismatch => "label_mismatch",
+            Self::ImageMismatch => "image_mismatch",
+            Self::InspectError => "inspect_error",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "matching_running" => Self::MatchingRunning,
+            "matching_stopped" => Self::MatchingStopped,
+            "missing" => Self::Missing,
+            "name_mismatch" => Self::NameMismatch,
+            "label_mismatch" => Self::LabelMismatch,
+            "image_mismatch" => Self::ImageMismatch,
+            "inspect_error" => Self::InspectError,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+impl PartialEq<&str> for SetupReconcileDrift {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
 /// A bounded, read-only comparison between one durable managed-container
 /// record and Docker. It intentionally contains no workspace, URL, engine
 /// output, or repair token.
@@ -193,11 +243,9 @@ pub struct SetupReconcileRecord {
     pub id: String,
     pub name: String,
     pub generation: String,
-    /// `matching_running`, `matching_stopped`, `missing`, `name_mismatch`,
-    /// `label_mismatch`, `image_mismatch`, `inspect_error`, or `unknown`.
-    /// Unknown is conservative and must never be treated as a
+    /// Conservative drift classification. `Unknown` must never be treated as a
     /// repair/GC candidate.
-    pub drift: String,
+    pub drift: SetupReconcileDrift,
     /// Present only for a previewed, currently repairable `missing` record.
     /// This opaque binding is never a Docker identifier and is revalidated by
     /// the daemon immediately before its registry-only transition.
@@ -228,23 +276,23 @@ pub(crate) type SetupReconcileCandidates = (Option<u64>, Vec<SetupReconcileCandi
 pub(crate) fn classify_setup_reconcile(
     candidate: &SetupReconcileCandidate,
     inspected: Result<Option<SetupReconcileObserved>, String>,
-) -> &'static str {
+) -> SetupReconcileDrift {
     match (
         candidate.resource.generation.strip_prefix("sha256:"),
         inspected,
     ) {
-        (_, Ok(None)) => "missing",
+        (_, Ok(None)) => SetupReconcileDrift::Missing,
         (Some(_), Ok(Some(observed)))
             if observed.name != format!("/{}", candidate.resource.name) =>
         {
-            "name_mismatch"
+            SetupReconcileDrift::NameMismatch
         }
         (Some(content), Ok(Some(observed)))
             if observed.managed != "v1"
                 || observed.content != content
                 || observed.container != candidate.resource.name =>
         {
-            "label_mismatch"
+            SetupReconcileDrift::LabelMismatch
         }
         (Some(_), Ok(Some(observed)))
             if !candidate
@@ -252,17 +300,17 @@ pub(crate) fn classify_setup_reconcile(
                 .iter()
                 .any(|image| image == &observed.image_identity) =>
         {
-            "image_mismatch"
+            SetupReconcileDrift::ImageMismatch
         }
         (Some(_), Ok(Some(observed))) => {
             if observed.running {
-                "matching_running"
+                SetupReconcileDrift::MatchingRunning
             } else {
-                "matching_stopped"
+                SetupReconcileDrift::MatchingStopped
             }
         }
-        (_, Err(_)) => "inspect_error",
-        _ => "unknown",
+        (_, Err(_)) => SetupReconcileDrift::InspectError,
+        _ => SetupReconcileDrift::Unknown,
     }
 }
 

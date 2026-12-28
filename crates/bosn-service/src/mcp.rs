@@ -61,7 +61,7 @@ const MAX_MCP_COMPOSE_DOCUMENT_BYTES: usize = 32 * 1024;
 
 /// Native default matching the current Python command's state-root contract.
 pub fn default_state_dir() -> PathBuf {
-    if let Some(value) = std::env::var_os("BOSN_STATE_DIR") {
+    if let Some(value) = bosn_core::env_key::EnvKey::BosnStateDir.read_os() {
         return PathBuf::from(value);
     }
     native_state_dir()
@@ -72,7 +72,7 @@ pub fn default_state_dir() -> PathBuf {
 pub(crate) fn native_state_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        if let Some(value) = std::env::var_os("LOCALAPPDATA") {
+        if let Some(value) = bosn_core::env_key::EnvKey::Localappdata.read_os() {
             return PathBuf::from(value).join("bosn");
         }
         kernal_api::platform::host::home_dir()
@@ -83,7 +83,7 @@ pub(crate) fn native_state_dir() -> PathBuf {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        if let Some(value) = std::env::var_os("XDG_STATE_HOME") {
+        if let Some(value) = bosn_core::env_key::EnvKey::XdgStateHome.read_os() {
             return PathBuf::from(value).join("bosn");
         }
         kernal_api::platform::host::home_dir()

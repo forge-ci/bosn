@@ -7,19 +7,22 @@ the unit suite stands alone without an engine.
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _env as env
+from _env import EnvKey
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def docker_tests_enabled() -> bool:
     """Docker tests run on Linux, and in CI only on Linux runners."""
-    if os.environ.get("BOSN_SKIP_DOCKER_TESTS"):
+    if env.flag(EnvKey.BOSN_SKIP_DOCKER_TESTS):
         return False
-    if os.environ.get("CI") and not sys.platform.startswith("linux"):
+    if env.foreign_flag(EnvKey.CI) and not sys.platform.startswith("linux"):
         return False
     return True
 

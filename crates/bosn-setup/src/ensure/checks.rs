@@ -63,41 +63,179 @@ pub(crate) fn canonical_workspace_member(
     Ok(canonical)
 }
 
+struct InspectedContainerSummary {
+    id: String,
+    image: String,
+    running: bool,
+    labels: BTreeMap<String, String>,
+}
+
+impl InspectedContainerSummary {
+    fn parse(value: &serde_json::Value) -> Result<Self, CommandError> {
+        let id = value
+            .get("Id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| protocol_error("missing container ID"))?;
+        let image = value
+            .get("Image")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| protocol_error("missing image ID"))?;
+        let running = value
+            .pointer("/State/Running")
+            .and_then(serde_json::Value::as_bool)
+            .ok_or_else(|| protocol_error("missing running state"))?;
+        if !valid_container_id(id) || !valid_identity(image) {
+            return Err(protocol_error("invalid observed identities"));
+        }
+        let raw_labels = value
+            .get("Config")
+            .and_then(|v| v.get("Labels"))
+            .and_then(serde_json::Value::as_object)
+            .ok_or_else(|| protocol_error("missing creation ownership label"))?;
+        let mut labels = BTreeMap::new();
+        for key in [
+            LABEL_MANAGED,
+            LABEL_CONTENT_SHA256,
+            LABEL_CONTAINER_NAME,
+            LABEL_CREATION_PROFILE,
+        ] {
+            let label = raw_labels
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| protocol_error("missing creation ownership label"))?;
+            labels.insert(key.into(), label.into());
+        }
+        Ok(Self {
+            id: id.into(),
+            image: image.into(),
+            running,
+            labels,
+        })
+    }
+}
+
+struct InspectedVolumeSummary<'a> {
+    name: &'a str,
+    driver: &'a str,
+    scope: &'a str,
+    mountpoint: &'a str,
+    options_empty: bool,
+    labels: Option<&'a serde_json::Map<String, serde_json::Value>>,
+}
+
+impl<'a> InspectedVolumeSummary<'a> {
+    fn parse(value: &'a serde_json::Value) -> Result<Self, SetupEnsureError> {
+        use serde_json::Value;
+        let options_empty = match value.get("Options") {
+            None | Some(Value::Null) => true,
+            Some(Value::Object(options)) => options.is_empty(),
+            _ => false,
+        };
+        Ok(Self {
+            name: value
+                .get("Name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| fail!())?,
+            driver: value
+                .get("Driver")
+                .and_then(Value::as_str)
+                .ok_or_else(|| fail!())?,
+            scope: value
+                .get("Scope")
+                .and_then(Value::as_str)
+                .ok_or_else(|| fail!())?,
+            mountpoint: value
+                .get("Mountpoint")
+                .and_then(Value::as_str)
+                .ok_or_else(|| fail!())?,
+            options_empty,
+            labels: value.get("Labels").and_then(Value::as_object),
+        })
+    }
+}
+
+struct InspectedRestartPolicy<'a> {
+    name: &'a str,
+    maximum_retry_count: i64,
+}
+
+impl<'a> InspectedRestartPolicy<'a> {
+    fn parse(value: &'a serde_json::Value) -> Result<Self, SetupEnsureError> {
+        use serde_json::Value;
+        let obj = value.as_object().ok_or_else(|| fail!())?;
+        if obj.len() != 2 {
+            return Err(fail!());
+        }
+        Ok(Self {
+            name: obj
+                .get("Name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| fail!())?,
+            maximum_retry_count: obj
+                .get("MaximumRetryCount")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| fail!())?,
+        })
+    }
+}
+
+struct InspectedDevice<'a> {
+    path_on_host: &'a str,
+    path_in_container: &'a str,
+    cgroup_permissions: &'a str,
+}
+
+impl<'a> InspectedDevice<'a> {
+    fn parse(value: &'a serde_json::Value) -> Result<Self, SetupEnsureError> {
+        use serde_json::Value;
+        Ok(Self {
+            path_on_host: value
+                .get("PathOnHost")
+                .and_then(Value::as_str)
+                .ok_or_else(|| fail!())?,
+            path_in_container: value
+                .get("PathInContainer")
+                .and_then(Value::as_str)
+                .ok_or_else(|| fail!())?,
+            cgroup_permissions: value
+                .get("CgroupPermissions")
+                .and_then(Value::as_str)
+                .ok_or_else(|| fail!())?,
+        })
+    }
+}
+
+struct ExpectedPortBinding {
+    host_ip: &'static str,
+    host_port: String,
+}
+
+impl ExpectedPortBinding {
+    fn matches_entries(&self, entries: &[serde_json::Value]) -> bool {
+        let [entry] = entries else {
+            return false;
+        };
+        let Some(map) = entry.as_object() else {
+            return false;
+        };
+        map.len() == 2
+            && map.get("HostIp").and_then(serde_json::Value::as_str) == Some(self.host_ip)
+            && map.get("HostPort").and_then(serde_json::Value::as_str)
+                == Some(self.host_port.as_str())
+    }
+}
+
 pub(crate) fn parse_inspection(
     stdout: &[u8],
 ) -> Result<SetupEnsureObservedContainer, CommandError> {
     let value = crate::creation::bounded_json(stdout)
         .map_err(|_| protocol_error("invalid bounded container observation"))?;
-    let text = |field: &str| value.get(field).and_then(serde_json::Value::as_str);
-    let container_id = text("Id").ok_or_else(|| protocol_error("missing container ID"))?;
-    let image_identity = text("Image").ok_or_else(|| protocol_error("missing image ID"))?;
-    let running = value
-        .pointer("/State/Running")
-        .and_then(serde_json::Value::as_bool)
-        .ok_or_else(|| protocol_error("missing running state"))?;
-    if !valid_container_id(container_id) || !valid_identity(image_identity) {
-        return Err(protocol_error("invalid observed identities"));
-    }
-    let mut labels = BTreeMap::new();
-    for key in [
-        LABEL_MANAGED,
-        LABEL_CONTENT_SHA256,
-        LABEL_CONTAINER_NAME,
-        LABEL_CREATION_PROFILE,
-    ] {
-        let label = value
-            .get("Config")
-            .and_then(|v| v.get("Labels"))
-            .and_then(|v| v.get(key))
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| protocol_error("missing creation ownership label"))?;
-        labels.insert(key.into(), label.into());
-    }
+    let summary = InspectedContainerSummary::parse(&value)?;
     Ok(SetupEnsureObservedContainer {
-        container_id: container_id.into(),
-        running,
-        image_identity: image_identity.into(),
-        labels,
+        container_id: summary.id,
+        running: summary.running,
+        image_identity: summary.image,
+        labels: summary.labels,
         configuration: value,
     })
 }
@@ -320,33 +458,26 @@ pub(crate) fn verify_volume_observation(
     observed: &serde_json::Value,
     source: Option<&str>,
 ) -> Result<(), SetupEnsureError> {
-    use serde_json::Value;
-    if observed.get("Name").and_then(Value::as_str) != Some(expected.name.as_str())
-        || observed.get("Driver").and_then(Value::as_str) != Some("local")
-        || observed.get("Scope").and_then(Value::as_str) != Some("local")
+    let volume = InspectedVolumeSummary::parse(observed)?;
+    if volume.name != expected.name
+        || volume.driver != "local"
+        || volume.scope != "local"
+        || !volume.options_empty
     {
         return Err(fail!());
     }
-    match observed.get("Options") {
-        None | Some(Value::Null) => {}
-        Some(Value::Object(options)) if options.is_empty() => {}
-        _ => return Err(fail!()),
-    }
     for (key, value) in &expected.labels {
-        if observed
-            .get("Labels")
-            .and_then(|v| v.get(key))
-            .and_then(Value::as_str)
+        if volume
+            .labels
+            .and_then(|labels| labels.get(key))
+            .and_then(serde_json::Value::as_str)
             != Some(value.as_str())
         {
             return Err(fail!());
         }
     }
     super::seed_labels::verify(expected, observed)?;
-    let mountpoint = observed
-        .get("Mountpoint")
-        .and_then(Value::as_str)
-        .ok_or_else(|| fail!())?;
+    let mountpoint = volume.mountpoint;
     // Docker's daemon-side path is not a host-client filesystem path (notably
     // on Desktop). Require bounded normalized absolute spelling and exact
     // agreement with the container attachment, never guess a daemon root.
@@ -557,10 +688,14 @@ pub(crate) fn verify_actual_configuration(
     if host.get("PublishAllPorts").and_then(Value::as_bool) != Some(false) {
         return Err(fail!());
     }
+    let restart_policy = host
+        .get("RestartPolicy")
+        .ok_or_else(|| fail!())
+        .and_then(InspectedRestartPolicy::parse)?;
     if host.get("AutoRemove").and_then(Value::as_bool) != Some(false)
         || host.get("CgroupnsMode").and_then(Value::as_str) != Some("private")
-        || host.get("RestartPolicy")
-            != Some(&serde_json::json!({"Name":"no","MaximumRetryCount":0}))
+        || restart_policy.name != "no"
+        || restart_policy.maximum_retry_count != 0
     {
         return Err(fail!());
     }
@@ -752,16 +887,15 @@ pub(crate) fn verify_actual_configuration(
         let devices = host
             .get("Devices")
             .and_then(Value::as_array)
-            .ok_or_else(|| fail!())?;
+            .ok_or_else(|| fail!())?
+            .iter()
+            .map(InspectedDevice::parse)
+            .collect::<Result<Vec<_>, _>>()?;
         let mut paths = BTreeSet::new();
-        for device in devices {
-            let source = device
-                .get("PathOnHost")
-                .and_then(Value::as_str)
-                .ok_or_else(|| fail!())?;
-            if device.get("PathInContainer").and_then(Value::as_str) != Some(source)
-                || device.get("CgroupPermissions").and_then(Value::as_str) != Some("rwm")
-                || !paths.insert(source)
+        for device in &devices {
+            if device.path_in_container != device.path_on_host
+                || device.cgroup_permissions != "rwm"
+                || !paths.insert(device.path_on_host)
             {
                 return Err(fail!());
             }
@@ -769,13 +903,34 @@ pub(crate) fn verify_actual_configuration(
         if paths != BTreeSet::from(["/dev/kvm", "/dev/net/tun"]) {
             return Err(fail!());
         }
-        let ports = serde_json::json!({
-            "22/tcp": [{"HostIp":"127.0.0.1", "HostPort":guest.ssh_port.to_string()}],
-            "8006/tcp": [{"HostIp":"127.0.0.1", "HostPort":guest.web_port.to_string()}]
-        });
-        if host.get("PortBindings") != Some(&ports)
-            || config.get("StopTimeout").and_then(Value::as_u64) != Some(120)
-        {
+        let expected_ports = [
+            (
+                "22/tcp",
+                ExpectedPortBinding {
+                    host_ip: "127.0.0.1",
+                    host_port: guest.ssh_port.to_string(),
+                },
+            ),
+            (
+                "8006/tcp",
+                ExpectedPortBinding {
+                    host_ip: "127.0.0.1",
+                    host_port: guest.web_port.to_string(),
+                },
+            ),
+        ];
+        let observed_ports = host
+            .get("PortBindings")
+            .and_then(Value::as_object)
+            .ok_or_else(|| fail!())?;
+        let ports_match = observed_ports.len() == expected_ports.len()
+            && expected_ports.iter().all(|(port, expected_binding)| {
+                observed_ports
+                    .get(*port)
+                    .and_then(Value::as_array)
+                    .is_some_and(|entries| expected_binding.matches_entries(entries))
+            });
+        if !ports_match || config.get("StopTimeout").and_then(Value::as_u64) != Some(120) {
             return Err(fail!());
         }
     }

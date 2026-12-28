@@ -44,9 +44,25 @@ jobs:
     outputs:
       pool-unavailable: ${{ steps.signal.outputs.pool-unavailable }}
     steps:
+      - name: Decide Dell pool probe
+        id: pool-gate
+        env:
+          POOL_LABELS: ${{ vars.FORGE_POOL_LABELS }}
+          POOL_MODE: ${{ vars.FORGE_POOL_MODE }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          check=false
+          if [[ -n "$POOL_LABELS" && "$POOL_MODE" != "hosted" && "$EVENT_NAME" != "pull_request_target" ]]; then
+            if [[ "$EVENT_NAME" != "pull_request" || "$HEAD_REPO" == "$REPOSITORY" ]]; then
+              check=true
+            fi
+          fi
+          echo "check=$check" >> "$GITHUB_OUTPUT"
       - name: Check Signal for a Dell pool outage
         id: signal
-        if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ steps.pool-gate.outputs.check == 'true' }}
         env:
           FLEET_ORG: ${{ github.repository_owner }}
           FLEET_LABELS: ${{ vars.FORGE_POOL_LABELS }}

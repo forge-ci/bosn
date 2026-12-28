@@ -140,7 +140,7 @@ impl Backend for FakeBackend {
                 id: "setup-container:abc".into(),
                 name: "bosn-setup-abc".into(),
                 generation: "sha256:abc".into(),
-                drift: "matching_running".into(),
+                drift: crate::SetupReconcileDrift::MatchingRunning,
                 repair_token: None,
             }],
         })

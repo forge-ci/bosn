@@ -142,12 +142,14 @@ fn adapter_git_bounded(
     deadline: Duration,
     limit: usize,
 ) -> Result<Vec<u8>, &'static str> {
+    use bosn_core::env_key::{CommandEnvExt, EnvKey};
+
     let mut command = Command::new("git");
     command
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_clear_all()
+        .env_key(EnvKey::Path, EnvKey::Path.read_os().unwrap_or_default())
+        .env_key(EnvKey::GitConfigNosystem, "1")
+        .env_key(EnvKey::GitConfigGlobal, "/dev/null")
         .current_dir(root)
         .args(args)
         .stdin(std::process::Stdio::null());

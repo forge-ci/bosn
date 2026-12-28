@@ -44,18 +44,22 @@ pub struct SubmitOptions {
 /// Who is submitting: `BOSN_CI_ACTOR`, else an agent session when running
 /// under an agent (Claude Code / clud), else `human`.
 pub fn detect_actor() -> String {
-    if let Ok(actor) = std::env::var("BOSN_CI_ACTOR")
-        && !actor.trim().is_empty()
-    {
-        return actor.trim().chars().take(200).collect();
+    use bosn_core::env_key::EnvKey;
+
+    if let Some(actor) = EnvKey::BosnCiActor.read_non_empty() {
+        return actor.chars().take(200).collect();
     }
-    let session = ["CLAUDE_SESSION_ID", "CLUD_SESSION_ID", "CODEX_SESSION_ID"]
-        .iter()
-        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()));
+    let session = [
+        EnvKey::ClaudeSessionId,
+        EnvKey::CludSessionId,
+        EnvKey::CodexSessionId,
+    ]
+    .into_iter()
+    .find_map(|key| key.read().filter(|v| !v.is_empty()));
     if let Some(session) = session {
         return format!("agent:{}", session.chars().take(100).collect::<String>());
     }
-    if std::env::var_os("CLAUDECODE").is_some() || std::env::var_os("CLUD").is_some() {
+    if EnvKey::Claudecode.is_set() || EnvKey::Clud.is_set() {
         return "agent:claude".into();
     }
     "human".into()

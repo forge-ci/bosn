@@ -246,7 +246,7 @@ pub(super) fn auto_retention_enabled(state_dir: &Path) -> bool {
             continue;
         };
         if key.trim() == "auto_retention" {
-            enabled = matches!(value.trim(), "true" | "yes" | "1");
+            enabled = bosn_core::env_flag::flag_value(value);
         }
     }
     enabled

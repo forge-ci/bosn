@@ -43,7 +43,7 @@ use daemon::{
 use tools::validate_host_prerequisites;
 
 /// Environment variable to opt out of automatic rootless Docker self-healing.
-pub const SELF_HEAL_ENV: &str = "BOSN_DOCKER_SELF_HEAL";
+pub const SELF_HEAL_ENV: &str = bosn_core::env_key::EnvKey::BosnDockerSelfHeal.as_str();
 
 const HOST_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const WATCHER_LINE_CAP: usize = 4096;
@@ -85,15 +85,12 @@ pub fn self_heal_enabled_from_value(raw: Option<&str>) -> bool {
     let Some(raw) = raw.map(str::trim) else {
         return true;
     };
-    !matches!(
-        raw.to_ascii_lowercase().as_str(),
-        "0" | "false" | "off" | "no" | "disabled"
-    )
+    !bosn_core::env_flag::is_off_value(raw) && !raw.eq_ignore_ascii_case("disabled")
 }
 
 #[must_use]
 pub fn self_heal_enabled() -> bool {
-    let raw = std::env::var(SELF_HEAL_ENV).ok();
+    let raw = bosn_core::env_key::EnvKey::BosnDockerSelfHeal.read();
     self_heal_enabled_from_value(raw.as_deref())
 }
 
@@ -411,7 +408,7 @@ impl DockerSelfHeal {
         let spec = build_rootless_command(
             &launcher,
             &layout,
-            std::env::var_os("PATH").as_ref(),
+            bosn_core::env_key::EnvKey::Path.read_os().as_ref(),
             &extra_dirs,
         );
         let layout_clone = layout.clone();

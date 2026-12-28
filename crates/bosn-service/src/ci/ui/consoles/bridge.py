@@ -16,7 +16,7 @@ import sys
 import time
 
 
-def relay(host: str, port: int, pin: str, idle: float = 600, lifetime: float = 43200):
+def relay(host: str, port: int, pin: str, idle: float = 600, lifetime: float = 43200) -> None:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
     # The operator-provisioned certificate pin is the trust anchor. Compare it
@@ -27,7 +27,10 @@ def relay(host: str, port: int, pin: str, idle: float = 600, lifetime: float = 4
     started = last = time.monotonic()
     with socket.create_connection((host, port), timeout=15) as tcp:
         with context.wrap_socket(tcp, server_hostname=host) as remote:
-            actual = hashlib.sha256(remote.getpeercert(binary_form=True)).hexdigest()
+            cert = remote.getpeercert(binary_form=True)
+            if cert is None:
+                raise ValueError("certificate_changed")
+            actual = hashlib.sha256(cert).hexdigest()
             if not hmac.compare_digest(actual, pin.lower()):
                 raise ValueError("certificate_changed")
             remote.settimeout(15)
@@ -53,7 +56,7 @@ def relay(host: str, port: int, pin: str, idle: float = 600, lifetime: float = 4
                     last = time.monotonic()
 
 
-def main():
+def main() -> int:
     signal.signal(signal.SIGALRM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.alarm(43200)

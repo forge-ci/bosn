@@ -2,6 +2,22 @@
 
 use super::*;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RetentionUpsertMode {
+    Replace,
+    PreservePin,
+}
+impl RetentionUpsertMode {
+    const fn sql_expr(self) -> &'static str {
+        match self {
+            Self::Replace => "excluded.retention",
+            Self::PreservePin => {
+                "CASE WHEN resources.retention='pinned' THEN 'pinned' ELSE excluded.retention END"
+            }
+        }
+    }
+}
+
 pub struct Immediate<'a> {
     pub(crate) transaction: Transaction<'a>,
     pub(crate) storage: storage::StorageCheck,
@@ -285,17 +301,19 @@ impl<'a> Immediate<'a> {
         Ok(())
     }
     pub fn put_resource(&mut self, v: &Resource) -> Result<(), Error> {
-        self.upsert_resource(v, "excluded.retention")
+        self.upsert_resource(v, RetentionUpsertMode::Replace)
     }
     /// Upsert like [`Self::put_resource`], but a row already `pinned` stays pinned: a producer
     /// that records its objects `warm` never removes a pin someone else placed (#545).
     pub fn put_resource_preserving_pin(&mut self, v: &Resource) -> Result<(), Error> {
-        self.upsert_resource(
-            v,
-            "CASE WHEN resources.retention='pinned' THEN 'pinned' ELSE excluded.retention END",
-        )
+        self.upsert_resource(v, RetentionUpsertMode::PreservePin)
     }
-    fn upsert_resource(&mut self, v: &Resource, retention: &str) -> Result<(), Error> {
+    fn upsert_resource(
+        &mut self,
+        v: &Resource,
+        retention_mode: RetentionUpsertMode,
+    ) -> Result<(), Error> {
+        let retention = retention_mode.sql_expr();
         let rows = self.transaction.query(
             "SELECT id FROM resources WHERE kind=? AND name=?",
             &[

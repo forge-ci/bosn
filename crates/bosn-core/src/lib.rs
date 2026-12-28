@@ -9,6 +9,8 @@ pub mod act;
 pub mod act_coverage;
 pub mod cache_retention;
 pub mod compose;
+pub mod env_flag;
+pub mod env_key;
 pub mod manifest;
 pub mod retention;
 pub mod runner_images;
@@ -282,6 +284,16 @@ pub enum ResourceState {
     Retired,
 }
 impl ResourceState {
+    pub fn parse(v: &str) -> Option<Self> {
+        Some(match v {
+            "active" => Self::Active,
+            "adopted" => Self::Adopted,
+            "done" => Self::Done,
+            "retired" => Self::Retired,
+            _ => return None,
+        })
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Active => "active",

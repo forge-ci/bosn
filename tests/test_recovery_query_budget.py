@@ -51,4 +51,5 @@ def test_active_recovery_page_work_is_independent_of_snapshot_history(history: i
             pytest.fail(
                 f"bounded recovery page exceeded 100,000 VM steps: {error}; history={history}"
             )
-        assert len(rows) == 65
+        else:
+            assert len(rows) == 65

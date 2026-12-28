@@ -62,6 +62,7 @@ def _require_live_docker_and_image() -> None:
         docker = _docker("version", "--format", "{{.Server.Version}}", check=False)
     except FileNotFoundError:
         pytest.skip("live Docker cutover proof needs a Docker CLI")
+        return
     if docker.returncode:
         pytest.skip("live Docker cutover proof needs a reachable Docker daemon")
     image = _docker("image", "inspect", PINNED_ALPINE, check=False)

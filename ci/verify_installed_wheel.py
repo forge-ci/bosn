@@ -20,10 +20,79 @@ import tempfile
 import textwrap
 import time
 import zipfile
+from enum import Enum
 from pathlib import Path
 from typing import BinaryIO, NoReturn
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _env as env
+from _env import EnvKey
+
 OPENSSL_LIBRARIES = ("libssl", "libcrypto")
+
+
+class Installer(Enum):
+    UV = "uv"
+    PIP = "pip"
+
+
+class SmokePhase(Enum):
+    INSPECT_WHEEL = "inspect wheel archive"
+    CREATE_VENV = "create isolated virtual environment"
+    INSTALL_WHEEL = "install wheel"
+    IMPORT_EXTENSION = "import installed extension"
+    VERIFY_CLI_VERSION = "verify installed CLI version"
+    VERIFY_OFFLINE_DOCTOR = "verify offline doctor"
+    START_DAEMON = "start daemon"
+    WAIT_FOR_DAEMON = "wait for daemon readiness"
+    VERIFY_ONLINE_DOCTOR = "verify online doctor"
+    STOP_DAEMON = "stop daemon"
+    FORCE_REAP_DAEMON = "force-reap daemon"
+    COMPLETE = "complete"
+
+
+class CliAction(Enum):
+    DAEMON_STATUS = "daemon_status"
+    DOCTOR = "doctor"
+    DAEMON_STOP = "daemon_stop"
+
+
+class DaemonState(Enum):
+    ONLINE = "online"
+    READY = "ready"
+    UNAVAILABLE = "unavailable"
+
+
+def parse_installer(raw: Installer | str) -> Installer:  # stringly: edge
+    if isinstance(raw, Installer):
+        return raw
+    for member in Installer:
+        if member.value == raw:
+            return member
+    fail(f"unsupported wheel installer: {raw!r}")
+
+
+def _parse_action(raw: object) -> CliAction | None:  # stringly: edge
+    if not isinstance(raw, str):
+        return None
+    for member in CliAction:
+        if member.value == raw:
+            return member
+    return None
+
+
+def _parse_daemon_state(raw: object) -> DaemonState | None:  # stringly: edge
+    if not isinstance(raw, str):
+        return None
+    for member in DaemonState:
+        if member.value == raw:
+            return member
+    return None
+
+
+def _phase_wire(step: SmokePhase) -> str:  # stringly: edge
+    return step.value
+
 
 # The smoke lane must fail diagnostically rather than leave a platform runner
 # occupied forever when a child process or its local IPC transport wedges.
@@ -39,10 +108,10 @@ def fail(message: str) -> NoReturn:
     raise AssertionError(message)
 
 
-def phase(name: str) -> None:
+def phase(step: SmokePhase) -> None:
     """Emit an immediate, compact CI progress marker."""
 
-    print(f"[wheel-smoke] {name}", flush=True)
+    print(f"[wheel-smoke] {_phase_wire(step)}", flush=True)
 
 
 def tail(value: str | bytes | None, limit: int = 2048) -> str:
@@ -210,40 +279,45 @@ def installed_extension_smoke_script() -> str:
     ).replace("__BOSN_EXPECTED_EXTENSION__", expected_extension)
 
 
-def child_environment(scripts: Path) -> dict[str, str]:
+def child_environment(scripts: Path) -> env.EnvMap:
     """Remove checkout/toolchain imports while retaining OS runtime programs."""
 
-    environment = dict(os.environ)
-    for key in (
-        "PYTHONHOME",
-        "PYTHONPATH",
-        "VIRTUAL_ENV",
-        "CONDA_PREFIX",
-        "CARGO_HOME",
-        "RUSTUP_HOME",
-    ):
-        environment.pop(key, None)
-    environment["PYTHONNOUSERSITE"] = "1"
     if os.name == "nt":
-        system_root = environment.get("SystemRoot", r"C:\\Windows")
+        system_root = env.get(EnvKey.SYSTEMROOT, r"C:\\Windows")
         runtime_paths = [str(scripts), str(Path(system_root) / "System32"), system_root]
     else:
         runtime_paths = [str(scripts), "/usr/local/bin", "/usr/bin", "/bin"]
-    environment["PATH"] = os.pathsep.join(runtime_paths)
     # A reachable Docker engine is neither required nor permitted by this
     # smoke test.  Doctor reports the resulting unavailable engine state.
-    environment["DOCKER_HOST"] = "tcp://127.0.0.1:1"
-    return environment
+    return env.child_env(
+        remove=(
+            EnvKey.PYTHONHOME,
+            EnvKey.PYTHONPATH,
+            EnvKey.VIRTUAL_ENV,
+            EnvKey.CONDA_PREFIX,
+            EnvKey.CARGO_HOME,
+            EnvKey.RUSTUP_HOME,
+        ),
+        values={
+            EnvKey.PYTHONNOUSERSITE: "1",
+            EnvKey.PATH: os.pathsep.join(runtime_paths),
+            EnvKey.DOCKER_HOST: "tcp://127.0.0.1:1",
+        },
+    )
 
 
-def bootstrap_environment() -> dict[str, str]:
+def bootstrap_environment() -> env.EnvMap:
     """Keep venv and uv isolated from a caller's Python environment too."""
 
-    environment = dict(os.environ)
-    for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "CONDA_PREFIX"):
-        environment.pop(key, None)
-    environment["PYTHONNOUSERSITE"] = "1"
-    return environment
+    return env.child_env(
+        remove=(
+            EnvKey.PYTHONHOME,
+            EnvKey.PYTHONPATH,
+            EnvKey.VIRTUAL_ENV,
+            EnvKey.CONDA_PREFIX,
+        ),
+        values={EnvKey.PYTHONNOUSERSITE: "1"},
+    )
 
 
 def run(
@@ -308,7 +382,7 @@ def run(
     return completed
 
 
-def json_output(
+def json_output(  # stringly: edge
     command: list[str],
     *,
     cwd: Path,
@@ -336,7 +410,7 @@ def json_output(
     return value
 
 
-def doctor_json_output(
+def doctor_json_output(  # stringly: edge
     command: list[str],
     *,
     cwd: Path,
@@ -391,7 +465,10 @@ def wait_for_daemon(
         )
         if status.returncode == 0:
             value = json.loads(status.stdout)
-            if value.get("action") == "daemon_status" and value.get("daemon") == "online":
+            if (
+                _parse_action(value.get("action")) is CliAction.DAEMON_STATUS
+                and _parse_daemon_state(value.get("daemon")) is DaemonState.ONLINE
+            ):
                 return
         time.sleep(0.05)
     detail = daemon_detail(daemon, daemon_log)
@@ -404,7 +481,7 @@ def wait_for_daemon(
     )
 
 
-def install_command(installer: str, *, python: Path, wheel: Path) -> list[str]:
+def install_command(installer: Installer | str, *, python: Path, wheel: Path) -> list[str]:
     """Build the wheel install command for the selected installer.
 
     ``uv`` is the normal path.  ``pip`` exists for the macOS Recovery guest
@@ -413,7 +490,8 @@ def install_command(installer: str, *, python: Path, wheel: Path) -> list[str]:
     only thing that can be installed.
     """
 
-    if installer == "pip":
+    selected = parse_installer(installer)
+    if selected is Installer.PIP:
         # ``--python`` is a global pip option and must precede the ``install``
         # subcommand; placed after it, pip exits with "The --python option must
         # be placed before the pip subcommand name".
@@ -434,8 +512,9 @@ def install_command(installer: str, *, python: Path, wheel: Path) -> list[str]:
     return [uv, "pip", "install", "--python", str(python), "--no-deps", str(wheel)]
 
 
-def verify_installed_wheel(wheel: Path, installer: str = "uv") -> None:  # noqa: C901
-    phase("inspect wheel archive")
+def verify_installed_wheel(wheel: Path, installer: Installer | str = Installer.UV) -> None:  # noqa: C901
+    selected = parse_installer(installer)
+    phase(SmokePhase.INSPECT_WHEEL)
     assert_platform_wheel_contents(wheel)
 
     with tempfile.TemporaryDirectory(prefix="bosn-wheel-smoke-") as temporary:
@@ -445,11 +524,11 @@ def verify_installed_wheel(wheel: Path, installer: str = "uv") -> None:  # noqa:
         # Native transport::socket_path handles long state paths with a private hashed endpoint.
         state = root / "state"
         workdir.mkdir()
-        phase("create isolated virtual environment")
+        phase(SmokePhase.CREATE_VENV)
         # pip mode installs with the outer interpreter's pip, so the venv does
         # not need ensurepip (Recovery has no network for a bootstrap either).
         venv_command = [sys.executable, "-m", "venv", str(environment)]
-        if installer == "pip":
+        if selected is Installer.PIP:
             venv_command.append("--without-pip")
         run(
             venv_command,
@@ -459,15 +538,15 @@ def verify_installed_wheel(wheel: Path, installer: str = "uv") -> None:  # noqa:
         )
         python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         scripts = environment / ("Scripts" if os.name == "nt" else "bin")
-        env = child_environment(scripts)
-        phase("install wheel")
+        child_env = child_environment(scripts)
+        phase(SmokePhase.INSTALL_WHEEL)
         run(
-            install_command(installer, python=python, wheel=wheel),
+            install_command(selected, python=python, wheel=wheel),
             cwd=root,
-            env=env,
+            env=child_env,
             timeout=INSTALL_TIMEOUT_SECONDS,
         )
-        phase("import installed extension")
+        phase(SmokePhase.IMPORT_EXTENSION)
         imported = run(
             [
                 str(python),
@@ -475,31 +554,31 @@ def verify_installed_wheel(wheel: Path, installer: str = "uv") -> None:  # noqa:
                 installed_extension_smoke_script(),
             ],
             cwd=workdir,
-            env=env,
+            env=child_env,
         )
         versions = json.loads(imported.stdout)
         if len(set(versions.values())) != 1:
             fail(f"Python and native versions differ: {versions}")
 
         cli = scripts / f"bosn{platform_executable_suffix()}"
-        phase("verify installed CLI version")
-        version = run([str(cli), "--version"], cwd=workdir, env=env)
+        phase(SmokePhase.VERIFY_CLI_VERSION)
+        version = run([str(cli), "--version"], cwd=workdir, env=child_env)
         if version.stdout != f"bosn {versions['package_version']}\n":
             fail(f"installed CLI reported an unexpected version: {version.stdout!r}")
 
-        phase("verify offline doctor")
+        phase(SmokePhase.VERIFY_OFFLINE_DOCTOR)
         offline_doctor = doctor_json_output(
-            [str(cli), "doctor", "--state-dir", str(state), "--json"], cwd=workdir, env=env
+            [str(cli), "doctor", "--state-dir", str(state), "--json"], cwd=workdir, env=child_env
         )
         if (
-            offline_doctor.get("action") != "doctor"
-            or offline_doctor.get("daemon") != "unavailable"
+            _parse_action(offline_doctor.get("action")) is not CliAction.DOCTOR
+            or _parse_daemon_state(offline_doctor.get("daemon")) is not DaemonState.UNAVAILABLE
         ):
             fail(f"doctor did not report a missing daemon: {offline_doctor}")
         if state.exists():
             fail("doctor initialized daemon state")
 
-        phase("start daemon")
+        phase(SmokePhase.START_DAEMON)
         # Keep daemon diagnostics in a real file rather than a PIPE.  See
         # ``run``: inherited Windows pipe handles can otherwise make the
         # verifier's final communicate() wait unbounded.
@@ -507,42 +586,48 @@ def verify_installed_wheel(wheel: Path, installer: str = "uv") -> None:  # noqa:
             daemon = subprocess.Popen(
                 [str(cli), "daemon", "serve", "--state-dir", str(state)],
                 cwd=workdir,
-                env=env,
+                env=child_env,
                 stdin=subprocess.DEVNULL,
                 stdout=daemon_log,
                 stderr=subprocess.STDOUT,
             )
             try:
-                phase("wait for daemon readiness")
+                phase(SmokePhase.WAIT_FOR_DAEMON)
                 wait_for_daemon(
                     cli,
                     state,
                     cwd=workdir,
-                    env=env,
+                    env=child_env,
                     daemon=daemon,
                     daemon_log=daemon_log,
                 )
-                phase("verify online doctor")
+                phase(SmokePhase.VERIFY_ONLINE_DOCTOR)
                 doctor = doctor_json_output(
                     [str(cli), "doctor", "--state-dir", str(state), "--json"],
                     cwd=workdir,
-                    env=env,
+                    env=child_env,
                     state=state,
                     daemon=daemon,
                     daemon_log=daemon_log,
                 )
-                if doctor.get("action") != "doctor" or doctor.get("daemon") != "ready":
+                if (
+                    _parse_action(doctor.get("action")) is not CliAction.DOCTOR
+                    or _parse_daemon_state(doctor.get("daemon")) is not DaemonState.READY
+                ):
                     fail(f"doctor did not inspect the installed daemon: {doctor}")
-                phase("stop daemon")
+                phase(SmokePhase.STOP_DAEMON)
                 stopped = json_output(
                     [str(cli), "daemon", "stop", "--state-dir", str(state), "--json"],
                     cwd=workdir,
-                    env=env,
+                    env=child_env,
                     state=state,
                     daemon=daemon,
                     daemon_log=daemon_log,
                 )
-                if stopped != {"action": "daemon_stop", "stopped": True}:
+                if (
+                    _parse_action(stopped.get("action")) is not CliAction.DAEMON_STOP
+                    or stopped.get("stopped") is not True
+                ):
                     fail(f"installed daemon did not stop cleanly: {stopped}")
                 # Reap the real native daemon started by this smoke, including on Windows.
                 try:
@@ -560,7 +645,7 @@ def verify_installed_wheel(wheel: Path, installer: str = "uv") -> None:  # noqa:
             finally:
                 # A failed smoke must also stop and reap its native daemon before venv cleanup.
                 if daemon.poll() is None:
-                    phase("force-reap daemon")
+                    phase(SmokePhase.FORCE_REAP_DAEMON)
                     try:
                         daemon.kill()
                     except ProcessLookupError:
@@ -572,7 +657,7 @@ def verify_installed_wheel(wheel: Path, installer: str = "uv") -> None:  # noqa:
                             "installed daemon could not be reaped: "
                             f"{daemon_detail(daemon, daemon_log)}"
                         )
-        phase("complete")
+        phase(SmokePhase.COMPLETE)
 
 
 def main() -> None:

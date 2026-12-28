@@ -79,11 +79,12 @@ targets = [
 ]
 include = [
     { path = "bosn_build_backend.py", format = "sdist" },
+    { path = "ci/_env.py", format = "sdist" },
 ]
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "ci"]
+src = ["src", "tests", "ci", "."]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "C901", "RUF100"]
@@ -93,7 +94,23 @@ external = ["S310"]
 max-complexity = 10
 
 [tool.basedpyright]
-include = ["src", "tests", "ci"]
+include = [
+    "src",
+    "tests",
+    "ci",
+    "bosn_build_backend.py",
+    "crates/bosn-service/src/ci/ui/consoles/bridge.py",
+]
+exclude = [
+    ".venv",
+    "target",
+    ".bosn-build",
+    ".cache",
+    "_vender",
+    "dist",
+    "build",
+    "**/__pycache__",
+]
 pythonVersion = "3.10"
 typeCheckingMode = "standard"
 reportMissingImports = false

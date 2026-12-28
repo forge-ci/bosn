@@ -343,33 +343,41 @@ fn sterile_act_output(
     deadline: Duration,
     limit: usize,
 ) -> Vec<u8> {
+    use bosn_core::env_key::{CommandEnvExt, EnvKey};
+
     let result = (|| {
         let mut control =
             ActControlDirectory::create().map_err(|_| "act control directory unavailable")?;
         let mut command = Command::new(binary);
-        command.current_dir(&control.root).args(args).env_clear();
+        command
+            .current_dir(&control.root)
+            .args(args)
+            .env_clear_all();
         // Allow only executable lookup and the Windows loader's system paths.
         // Tokens, Docker settings, proxies, loader injection and Act variables
         // are removed by default instead of relying on credential-name guesses.
-        let essential = if cfg!(windows) {
-            &["PATH", "SystemRoot", "WINDIR", "PATHEXT"][..]
+        let essential: &[EnvKey] = if cfg!(windows) {
+            &[
+                EnvKey::Path,
+                EnvKey::SystemRoot,
+                EnvKey::Windir,
+                EnvKey::Pathext,
+            ]
         } else {
-            &["PATH"][..]
+            &[EnvKey::Path]
         };
-        for key in essential {
-            if let Some(value) = std::env::var_os(key) {
-                command.env(key, value);
-            }
+        for &key in essential {
+            command.inherit_env_key(key);
         }
         command
-            .env("HOME", control.root.join("home"))
-            .env("USERPROFILE", control.root.join("home"))
-            .env("XDG_CONFIG_HOME", control.root.join("config"))
-            .env("TMPDIR", control.root.join("tmp"))
-            .env("TMP", control.root.join("tmp"))
-            .env("TEMP", control.root.join("tmp"))
-            .env("LC_ALL", "C")
-            .env("ACT_DISABLE_VERSION_CHECK", "1")
+            .env_key(EnvKey::Home, control.root.join("home"))
+            .env_key(EnvKey::Userprofile, control.root.join("home"))
+            .env_key(EnvKey::XdgConfigHome, control.root.join("config"))
+            .env_key(EnvKey::Tmpdir, control.root.join("tmp"))
+            .env_key(EnvKey::Tmp, control.root.join("tmp"))
+            .env_key(EnvKey::Temp, control.root.join("tmp"))
+            .env_key(EnvKey::LcAll, "C")
+            .env_key(EnvKey::ActDisableVersionCheck, "1")
             .stdin(std::process::Stdio::null());
         let result = crate::bounded_output::bounded_output(&mut command, deadline, limit);
         control

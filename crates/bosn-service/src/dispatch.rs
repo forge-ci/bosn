@@ -675,14 +675,15 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
                         for candidate in candidates {
                             let inspected = reconcile.inspect(&candidate.resource.name).await;
                             let drift = classify_setup_reconcile(&candidate, inspected);
-                            let repair_token = (drift == "missing" && candidate.missing_repairable)
+                            let repair_token = (drift == SetupReconcileDrift::Missing
+                                && candidate.missing_repairable)
                                 .then(|| setup_reconcile_missing_token(&candidate));
                             records.push(SetupReconcileRecord {
                                 id: candidate.resource.id,
                                 name: candidate.resource.name,
                                 generation: candidate.resource.generation,
                                 repair_token,
-                                drift: drift.into(),
+                                drift,
                             });
                         }
                         ReplyWire {

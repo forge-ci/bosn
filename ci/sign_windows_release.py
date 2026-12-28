@@ -35,7 +35,6 @@ import csv
 import glob
 import hashlib
 import io
-import os
 import shutil
 import struct
 import subprocess
@@ -43,8 +42,13 @@ import sys
 import tempfile
 import urllib.request
 import zipfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _env as env
+from _env import EnvKey
 
 JSIGN_VERSION = "7.6"
 JSIGN_URL = (
@@ -56,7 +60,7 @@ RECORD_SUFFIX = ".dist-info/RECORD"
 
 TIMESTAMP_URL = "http://timestamp.acs.microsoft.com"
 CODESIGNING_RESOURCE = "https://codesigning.azure.net"
-TOKEN_ENV = "BOSN_AZURE_SIGNING_TOKEN"
+TOKEN_ENV = env.key_name(EnvKey.BOSN_AZURE_SIGNING_TOKEN)
 
 PE_SUFFIXES = (".exe", ".dll", ".pyd")
 
@@ -91,8 +95,9 @@ def endpoint_host(endpoint: str) -> str:
     return host
 
 
-def _required_env(env: dict[str, str], name: str) -> str:
-    value = env.get(name, "").strip()
+def _required_env(environ_map: Mapping[str, str], key: EnvKey) -> str:
+    name = env.key_name(key)
+    value = environ_map.get(name, "").strip()
     if not value:
         raise SigningError(f"{name} is not set (expected an org Actions secret)")
     return value
@@ -107,12 +112,12 @@ def publisher_common_name(publisher: str) -> str:
     return publisher.strip()
 
 
-def config_from_env(env: dict[str, str]) -> SigningConfig:
+def config_from_env(environ_map: Mapping[str, str]) -> SigningConfig:
     return SigningConfig(
-        endpoint_host=endpoint_host(_required_env(env, "AZURE_SIGNING_ENDPOINT")),
-        account=_required_env(env, "AZURE_SIGNING_ACCOUNT"),
-        profile=_required_env(env, "AZURE_SIGNING_PROFILE"),
-        publisher=publisher_common_name(_required_env(env, "AZURE_SIGN_PUBLISHER")),
+        endpoint_host=endpoint_host(_required_env(environ_map, EnvKey.AZURE_SIGNING_ENDPOINT)),
+        account=_required_env(environ_map, EnvKey.AZURE_SIGNING_ACCOUNT),
+        profile=_required_env(environ_map, EnvKey.AZURE_SIGNING_PROFILE),
+        publisher=publisher_common_name(_required_env(environ_map, EnvKey.AZURE_SIGN_PUBLISHER)),
     )
 
 
@@ -177,7 +182,7 @@ def access_token() -> str:
     token = completed.stdout.strip()
     if not token:
         raise SigningError("az returned an empty code-signing access token")
-    if os.environ.get("GITHUB_ACTIONS") == "true":
+    if env.foreign_flag(EnvKey.GITHUB_ACTIONS):
         print(f"::add-mask::{token}", flush=True)
     return token
 
@@ -316,8 +321,7 @@ def verify_wheel(wheel: Path, publisher: str) -> None:
 def sign_wheel(jar: Path, config: SigningConfig, wheel: Path) -> None:
     infos, members = read_wheel(wheel)
     names = wheel_pe_names(list(members))
-    env = dict(os.environ)
-    env[TOKEN_ENV] = access_token()
+    sign_env = env.child_env(values={EnvKey.BOSN_AZURE_SIGNING_TOKEN: access_token()})
     with tempfile.TemporaryDirectory(prefix="bosn-sign-") as scratch:
         files = []
         for index, name in enumerate(names):
@@ -326,7 +330,7 @@ def sign_wheel(jar: Path, config: SigningConfig, wheel: Path) -> None:
             path.write_bytes(members[name])
             files.append(path)
         print(f"jsign: signing {len(files)} file(s) with {config.account}/{config.profile}")
-        subprocess.run(jsign_command(jar, config, files), env=env, check=True)
+        subprocess.run(jsign_command(jar, config, files), env=sign_env, check=True)
         for name, path in zip(names, files, strict=True):
             members[name] = path.read_bytes()
     record = record_name(list(members))
@@ -341,7 +345,7 @@ def windows_powershell_env() -> dict[str, str]:
     autoload ``Get-AuthenticodeSignature`` (CouldNotAutoloadMatchingModule),
     which failed the v0.1.33 release's wheel verification. Without it, 5.1
     computes its own default module path."""
-    return {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+    return env.child_env(remove_case_insensitive=(EnvKey.PSMODULEPATH,))
 
 
 def authenticode_status(binary: Path) -> str:
@@ -405,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "check-wheel":
             check_wheel(wheel)
             return 0
-        config = config_from_env(dict(os.environ))
+        config = config_from_env(env.snapshot())
         if args.mode == "sign":
             sign_wheel(fetch_jsign(args.jsign_dir), config, wheel)
         verify_wheel(wheel, config.publisher)

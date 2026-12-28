@@ -10,27 +10,38 @@ from __future__ import annotations
 import json
 import os
 import stat
-from collections.abc import Iterator, Mapping
+import sys
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import Enum
 from functools import wraps
-from os import X_OK, access, chmod, environ, pathsep, replace
+from os import X_OK, access, chmod, pathsep, replace
 from os import name as os_name
 from pathlib import Path
 from shutil import copy2, copyfileobj, rmtree, which
 from struct import unpack_from
 from subprocess import PIPE, CalledProcessError, Popen, TimeoutExpired, run
 from sys import platform
-from typing import Any
+from typing import IO, Any, ParamSpec, TypeVar
 from uuid import uuid4
 
 import maturin
 
 _ROOT = Path(__file__).resolve().parent
+_CI_DIR = str(_ROOT / "ci")
+if _CI_DIR not in sys.path:
+    sys.path.insert(0, _CI_DIR)
+
+import _env as env  # noqa: E402
+from _env import EnvKey  # noqa: E402
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 
 def _cargo_target_directory() -> Path:
-    directory = Path(environ.get("CARGO_TARGET_DIR", "target"))
+    directory = Path(env.get(EnvKey.CARGO_TARGET_DIR, "target"))
     return directory if directory.is_absolute() else _ROOT / directory
 
 
@@ -43,13 +54,18 @@ _WHEEL_DATA = _ROOT / ".bosn-build" / "wheel-data"
 # (crates/bosn-python/Cargo.toml), so the binary needs no sidecars or rpath.
 _WHEEL_NATIVE_DIRECTORY = _WHEEL_DATA / "scripts"
 _MACHO_64_MAGIC = 0xFEEDFACF
-_SPLIT_DEBUGINFO = "CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO"
 _MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
 _MAX_ARTIFACT_RECORD_BYTES = 1024 * 1024
 
 
+class _DarwinTriple(Enum):
+    X86_64 = "x86_64-apple-darwin"
+    AARCH64 = "aarch64-apple-darwin"
+
+
 @dataclass(frozen=True)
 class _DarwinTarget:
+    kind: _DarwinTriple
     triple: str
     cputype: int
     deployment_target: str
@@ -59,14 +75,18 @@ class _DarwinTarget:
 # particular, accepting an unknown target would let the backend put a host ELF
 # executable into a wheel with a Darwin filename (the false-green #252 exists
 # to prevent).  Add a target here together with its static verifier contract.
-_DARWIN_TARGETS = {
-    "x86_64-apple-darwin": _DarwinTarget("x86_64-apple-darwin", 0x01000007, "10.12"),
-    "aarch64-apple-darwin": _DarwinTarget("aarch64-apple-darwin", 0x0100000C, "11.0"),
+_DARWIN_TARGETS: dict[str, _DarwinTarget] = {
+    _DarwinTriple.X86_64.value: _DarwinTarget(
+        _DarwinTriple.X86_64, "x86_64-apple-darwin", 0x01000007, "10.12"
+    ),
+    _DarwinTriple.AARCH64.value: _DarwinTarget(
+        _DarwinTriple.AARCH64, "aarch64-apple-darwin", 0x0100000C, "11.0"
+    ),
 }
 
 
 def _wheel_target() -> _DarwinTarget | None:
-    requested = environ.get("BOSN_WHEEL_TARGET")
+    requested = env.get(EnvKey.BOSN_WHEEL_TARGET)
     if not requested:
         return None
     try:
@@ -79,10 +99,16 @@ def _wheel_target() -> _DarwinTarget | None:
         ) from error
 
 
+class _ProfileName(Enum):
+    RELEASE = "release"
+    DEV = "dev"
+
+
 @dataclass(frozen=True)
 class _BuildProfile:
     """The Cargo profile both native artifacts in one wheel are built with."""
 
+    kind: _ProfileName
     cargo_arguments: tuple[str, ...]
     # Maturin's PEP 517 path already builds release unless told otherwise.
     maturin_arguments: tuple[str, ...]
@@ -93,14 +119,16 @@ class _BuildProfile:
 # the release ship. `./install` opts into `dev` for the local/test install
 # (AGENTS.md, "Test install profile"): the gate checks behaviour, and the
 # shipped release wheel is still built and verified by full CI and release.
-_BUILD_PROFILES = {
-    "release": _BuildProfile(("--release",), (), "release"),
-    "dev": _BuildProfile(("--profile", "dev"), ("--profile", "dev"), "debug"),
+_BUILD_PROFILES: dict[str, _BuildProfile] = {
+    _ProfileName.RELEASE.value: _BuildProfile(_ProfileName.RELEASE, ("--release",), (), "release"),
+    _ProfileName.DEV.value: _BuildProfile(
+        _ProfileName.DEV, ("--profile", "dev"), ("--profile", "dev"), "debug"
+    ),
 }
 
 
 def _build_profile() -> _BuildProfile:
-    requested = environ.get("BOSN_WHEEL_PROFILE") or "release"
+    requested = env.get(EnvKey.BOSN_WHEEL_PROFILE) or _ProfileName.RELEASE.value
     try:
         return _BUILD_PROFILES[requested]
     except KeyError as error:
@@ -143,31 +171,16 @@ def _cross_pyo3_environment(target: _DarwinTarget | None) -> Iterator[None]:
     if target is None:
         yield
         return
-    old_version = environ.get("PYO3_CROSS_PYTHON_VERSION")
-    old_deployment = environ.get("MACOSX_DEPLOYMENT_TARGET")
-    # Maturin sets this for its own cargo call in some modes, but the CLI is a
-    # separate build.  Set it here for both calls and restore the caller's env.
-    old_split = environ.get(_SPLIT_DEBUGINFO)
-    environ["PYO3_CROSS_PYTHON_VERSION"] = "3.10"
-    environ.setdefault("MACOSX_DEPLOYMENT_TARGET", target.deployment_target)
     # REL-009: Darwin symbols ship as a .dSYM sidecar; Cargo's packed split runs
     # dsymutil. Linux keeps `off` for the post-link carve-out (Cargo.toml).
-    environ[_SPLIT_DEBUGINFO] = "packed"
-    try:
+    with env.scoped_override(
+        {
+            EnvKey.PYO3_CROSS_PYTHON_VERSION: "3.10",
+            EnvKey.CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: "packed",
+        },
+        defaults={EnvKey.MACOSX_DEPLOYMENT_TARGET: target.deployment_target},
+    ):
         yield
-    finally:
-        if old_split is None:
-            environ.pop(_SPLIT_DEBUGINFO, None)
-        else:
-            environ[_SPLIT_DEBUGINFO] = old_split
-        if old_version is None:
-            environ.pop("PYO3_CROSS_PYTHON_VERSION", None)
-        else:
-            environ["PYO3_CROSS_PYTHON_VERSION"] = old_version
-        if old_deployment is None:
-            environ.pop("MACOSX_DEPLOYMENT_TARGET", None)
-        else:
-            environ["MACOSX_DEPLOYMENT_TARGET"] = old_deployment
 
 
 def _soldr_executable() -> str:
@@ -175,6 +188,59 @@ def _soldr_executable() -> str:
     if soldr is None:
         raise RuntimeError("Bosn source builds require preprovisioned Soldr and Rust toolchain")
     return str(Path(soldr).absolute())
+
+
+@dataclass(frozen=True)
+class _ToolchainTool:
+    name: str
+    shim_path: str
+    created: bool
+    skip_reason: str | None
+
+
+@dataclass(frozen=True)
+class _ToolchainLinkDocument:
+    schema_version: int
+    shim_dir: str
+    tools: tuple[_ToolchainTool, ...]
+
+
+def _parse_toolchain_link(raw: object) -> _ToolchainLinkDocument:  # stringly: edge
+    if not isinstance(raw, dict):
+        raise RuntimeError("Soldr toolchain link returned invalid schema")
+    schema_version = raw.get("schema_version")
+    shim_dir = raw.get("shim_dir")
+    raw_tools = raw.get("tools")
+    if (
+        type(schema_version) is not int
+        or not isinstance(shim_dir, str)
+        or not isinstance(raw_tools, list)
+    ):
+        raise RuntimeError("Soldr toolchain link returned invalid schema")
+    parsed_tools: list[_ToolchainTool] = []
+    for entry in raw_tools:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            raise RuntimeError("Soldr toolchain link returned invalid tool")
+        shim_path = entry.get("shim_path")
+        created = entry.get("created")
+        skip_reason = entry.get("skip_reason")
+        if not isinstance(shim_path, str) or type(created) is not bool:
+            raise RuntimeError(
+                "Soldr toolchain shim missing or differs; refusing untrusted Cargo route."
+            )
+        parsed_tools.append(
+            _ToolchainTool(
+                name=entry["name"],
+                shim_path=shim_path,
+                created=created,
+                skip_reason=skip_reason if isinstance(skip_reason, str) else None,
+            )
+        )
+    return _ToolchainLinkDocument(
+        schema_version=schema_version,
+        shim_dir=shim_dir,
+        tools=tuple(parsed_tools),
+    )
 
 
 @contextmanager
@@ -189,30 +255,22 @@ def _soldr_toolchain_environment() -> Iterator[None]:
         capture_output=True,
         text=True,
     )
-    document = json.loads(result.stdout)
-    tools = document.get("tools") if isinstance(document, dict) else None
+    document = _parse_toolchain_link(json.loads(result.stdout))
     expected = {"cargo", "rustfmt", "clippy-driver", "rustc", "rustdoc"}
     if (
-        not isinstance(document, dict)
-        or type(document.get("schema_version")) is not int
-        or document["schema_version"] != 1
-        or document.get("shim_dir") != str(shim_dir)
-        or not isinstance(tools, list)
-        or len(tools) != len(expected)
+        document.schema_version != 1
+        or document.shim_dir != str(shim_dir)
+        or len(document.tools) != len(expected)
     ):
         raise RuntimeError("Soldr toolchain link returned invalid schema")
-    seen = set()
-    for tool in tools:
-        if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
-            raise RuntimeError("Soldr toolchain link returned invalid tool")
-        name = tool["name"]
-        shim = shim_dir / (name + (".exe" if os_name == "nt" else ""))
+    seen: set[str] = set()
+    for tool in document.tools:
+        shim = shim_dir / (tool.name + (".exe" if os_name == "nt" else ""))
         if (
-            name not in expected
-            or name in seen
-            or tool.get("shim_path") != str(shim)
-            or type(tool.get("created")) is not bool
-            or (tool["created"] is False and tool.get("skip_reason") != "existing-matches")
+            tool.name not in expected
+            or tool.name in seen
+            or tool.shim_path != str(shim)
+            or (tool.created is False and tool.skip_reason != "existing-matches")
             or not shim.is_file()
             or not access(shim, X_OK)
         ):
@@ -220,22 +278,14 @@ def _soldr_toolchain_environment() -> Iterator[None]:
                 "Soldr toolchain shim missing or differs; refusing untrusted Cargo route. "
                 f"If you trust this Soldr, run: soldr toolchain link --force --shim-dir {shim_dir}"
             )
-        seen.add(name)
+        seen.add(tool.name)
     updates = {
-        "PATH": str(shim_dir) + pathsep + environ.get("PATH", ""),
-        "CARGO": str(shim_dir / ("cargo.exe" if os_name == "nt" else "cargo")),
-        "MATURIN_NO_INSTALL_RUST": "1",
+        EnvKey.PATH: str(shim_dir) + pathsep + env.get(EnvKey.PATH, ""),
+        EnvKey.CARGO: str(shim_dir / ("cargo.exe" if os_name == "nt" else "cargo")),
+        EnvKey.MATURIN_NO_INSTALL_RUST: "1",
     }
-    previous = {key: environ.get(key) for key in updates}
-    environ.update(updates)
-    try:
+    with env.scoped_override(updates):
         yield
-    finally:
-        for key, value in previous.items():
-            if value is None:
-                environ.pop(key, None)
-            else:
-                environ[key] = value
 
 
 def _build_native_cli() -> None:
@@ -314,9 +364,62 @@ def _run_native_build(command: list[str]) -> Path:
                 process.wait()
 
 
-def _cargo_native_executable(artifacts) -> Path:  # noqa: C901
+@dataclass(frozen=True)
+class _CargoArtifactRecord:
+    reason: str
+    success: bool | None
+    target_name: str | None
+    target_kind: tuple[str, ...]
+    manifest_path: str | None
+    executable: str | None
+
+
+def _parse_cargo_record(raw: object) -> _CargoArtifactRecord:  # stringly: edge
+    if not isinstance(raw, dict):
+        raise RuntimeError("Invalid Cargo artifact record")
+    reason = raw.get("reason")
+    target = raw.get("target")
+    target_name: str | None = None
+    target_kind: tuple[str, ...] = ()
+    if isinstance(target, dict):
+        raw_name = target.get("name")
+        if isinstance(raw_name, str):
+            target_name = raw_name
+        raw_kind = target.get("kind")
+        if isinstance(raw_kind, list) and all(isinstance(item, str) for item in raw_kind):
+            target_kind = tuple(raw_kind)
+    raw_manifest = raw.get("manifest_path")
+    raw_executable = raw.get("executable")
+    raw_success = raw.get("success")
+    return _CargoArtifactRecord(
+        reason=reason if isinstance(reason, str) else "",
+        success=raw_success if isinstance(raw_success, bool) else None,
+        target_name=target_name,
+        target_kind=target_kind,
+        manifest_path=raw_manifest if isinstance(raw_manifest, str) else None,
+        executable=raw_executable if isinstance(raw_executable, str) else None,
+    )
+
+
+def _matching_native_binary(record: _CargoArtifactRecord, manifest: Path) -> Path | None:
+    if (
+        record.target_name != "bosn-native"  # stringly-ok: cargo target name
+        or record.target_kind != ("bin",)  # stringly-ok: cargo target kind
+        or record.manifest_path is None
+        or Path(record.manifest_path).resolve() != manifest
+    ):
+        return None
+    if not record.executable:
+        raise RuntimeError("Cargo omitted the native executable path")
+    binary = Path(record.executable)
+    if not binary.is_absolute() or not binary.is_file():
+        raise RuntimeError("Cargo native executable is missing or not absolute")
+    return binary
+
+
+def _cargo_native_executable(artifacts: IO[bytes]) -> Path:
     manifest = (_ROOT / "crates/bosn-python/Cargo.toml").resolve()
-    matches = []
+    matches: list[Path] = []
     finished = False
     total_bytes = 0
     for line in iter(lambda: artifacts.readline(_MAX_ARTIFACT_RECORD_BYTES + 1), b""):
@@ -329,37 +432,21 @@ def _cargo_native_executable(artifacts) -> Path:  # noqa: C901
             # Proc macros may write ordinary stdout alongside Cargo records.
             print(line.decode("utf-8", errors="replace"), end="")
             continue
-        document = json.loads(line)
-        if not isinstance(document, dict):
-            raise RuntimeError("Invalid Cargo artifact record")
-        if document.get("reason") == "build-finished":
-            if finished or document.get("success") is not True:
+        record = _parse_cargo_record(json.loads(line))
+        if record.reason == "build-finished":  # stringly-ok: cargo json protocol
+            if finished or record.success is not True:
                 raise RuntimeError("Cargo build did not finish successfully")
             finished = True
-        if document.get("reason") != "compiler-artifact":
-            continue
-        cargo_target = document.get("target")
-        if (
-            not isinstance(cargo_target, dict)
-            or cargo_target.get("name") != "bosn-native"
-            or cargo_target.get("kind") != ["bin"]
-            or not isinstance(document.get("manifest_path"), str)
-            or Path(document["manifest_path"]).resolve() != manifest
-        ):
-            continue
-        executable = document.get("executable")
-        if not isinstance(executable, str) or not executable:
-            raise RuntimeError("Cargo omitted the native executable path")
-        binary = Path(executable)
-        if not binary.is_absolute() or not binary.is_file():
-            raise RuntimeError("Cargo native executable is missing or not absolute")
-        matches.append(binary)
+        elif record.reason == "compiler-artifact":  # stringly-ok: cargo json protocol
+            binary = _matching_native_binary(record, manifest)
+            if binary is not None:
+                matches.append(binary)
     if not finished or len(matches) != 1:
         raise RuntimeError("Cargo must report one completed native executable")
     return matches[0]
 
 
-def _wheel_config(config_settings: Mapping[str, Any] | None) -> dict[str, Any]:
+def _wheel_config(config_settings: Mapping[str, Any] | None) -> dict[str, Any]:  # stringly: edge
     """Request an audited, platform-tagged wheel from maturin's PEP 517 path."""
 
     settings = dict(config_settings or {})
@@ -387,15 +474,8 @@ def _wheel_config(config_settings: Mapping[str, Any] | None) -> dict[str, Any]:
 @contextmanager
 def _wheel_cache_copy_environment() -> Iterator[None]:
     """Wheel repair rewrites ELF bytes: never let it mutate a cache hardlink."""
-    previous = environ.get("SOLDR_ZCCACHE_MODE")
-    environ["SOLDR_ZCCACHE_MODE"] = "copy"
-    try:
+    with env.scoped_override({EnvKey.SOLDR_ZCCACHE_MODE: "copy"}):
         yield
-    finally:
-        if previous is None:
-            environ.pop("SOLDR_ZCCACHE_MODE", None)
-        else:
-            environ["SOLDR_ZCCACHE_MODE"] = previous
 
 
 def _detach_repaired_cargo_aliases(target: _DarwinTarget | None) -> None:  # noqa: C901
@@ -459,7 +539,7 @@ def _detach_repaired_cargo_aliases(target: _DarwinTarget | None) -> None:  # noq
             raise
 
 
-def build_wheel(
+def build_wheel(  # stringly: edge
     wheel_directory: str,
     config_settings: Mapping[str, Any] | None = None,
     metadata_directory: str | None = None,
@@ -485,7 +565,7 @@ def build_wheel(
         return result
 
 
-def build_editable(
+def build_editable(  # stringly: edge
     wheel_directory: str,
     config_settings: Mapping[str, Any] | None = None,
     metadata_directory: str | None = None,
@@ -500,9 +580,9 @@ def build_editable(
         )
 
 
-def _routed_hook(hook):
+def _routed_hook(hook: Callable[_P, _R]) -> Callable[_P, _R]:
     @wraps(hook)
-    def routed(*args, **kwargs):
+    def routed(*args: _P.args, **kwargs: _P.kwargs) -> _R:
         with _soldr_toolchain_environment():
             return hook(*args, **kwargs)
 

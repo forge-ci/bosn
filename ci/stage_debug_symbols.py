@@ -55,7 +55,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _env as env
 import debug_formats as fmt
+from _env import EnvKey
 from sign_windows_release import read_wheel, record_name, rewrite_record, write_wheel
 
 NAME = "bosn"
@@ -123,17 +125,19 @@ def host_reads_elf_for(target: str) -> bool:
 def llvm_search_dirs() -> list[Path]:
     """Where a cross-capable LLVM tool may live on a release runner."""
     dirs: list[Path] = []
-    if os.environ.get("SOLDR_LLVM_DIR"):
-        dirs.append(Path(os.environ["SOLDR_LLVM_DIR"]))
+    soldr_llvm_dir = env.get(EnvKey.SOLDR_LLVM_DIR)
+    if soldr_llvm_dir:
+        dirs.append(Path(soldr_llvm_dir))
     roots = [Path.home() / ".soldr" / "bin"]
-    if os.environ.get("SOLDR_CACHE_DIR"):
-        roots.insert(0, Path(os.environ["SOLDR_CACHE_DIR"]) / "bin")
+    soldr_cache_dir = env.get(EnvKey.SOLDR_CACHE_DIR)
+    if soldr_cache_dir:
+        roots.insert(0, Path(soldr_cache_dir) / "bin")
     for root in roots:
         for pattern in ("llvm-*/bin", "llvm-*/hardlinked/bin", "syslib/llvm-tools/*/*/package/bin"):
             dirs.extend(sorted(root.glob(pattern)))
     # Ubuntu runner images ship versioned LLVM trees; prefer the newest.
     dirs.extend(sorted(Path("/usr/lib").glob("llvm-*/bin"), key=_llvm_version, reverse=True))
-    rustup = Path(os.environ.get("RUSTUP_HOME") or Path.home() / ".rustup")
+    rustup = Path(env.get(EnvKey.RUSTUP_HOME) or Path.home() / ".rustup")
     dirs.extend(sorted(rustup.glob("toolchains/*/lib/rustlib/*/bin")))
     return dirs
 

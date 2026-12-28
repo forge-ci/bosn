@@ -108,7 +108,7 @@ impl Identity {
                 .iter()
                 .any(|(key, value)| row.config.labels.get(key) != Some(value))
             || !row.host_config.readonly_rootfs
-            || row.host_config.network_mode != "none"
+            || row.host_config.network_mode != HelperNetworkMode::None
             || !self.profile.matches(row, volume)
         {
             return Err("helper identity or isolation does not match its create request".into());
@@ -141,13 +141,62 @@ struct Config {
     arguments: Option<Vec<String>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+enum HelperNetworkMode {
+    None,
+    Other(String),
+}
+impl From<String> for HelperNetworkMode {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "none" => Self::None,
+            _ => Self::Other(value),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+enum RestartPolicyName {
+    No,
+    Other(String),
+}
+impl From<String> for RestartPolicyName {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "no" => Self::No,
+            _ => Self::Other(value),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub(super) enum MountKind {
+    Volume,
+    Bind,
+    Tmpfs,
+    Other(String),
+}
+impl From<String> for MountKind {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "volume" => Self::Volume,
+            "bind" => Self::Bind,
+            "tmpfs" => Self::Tmpfs,
+            _ => Self::Other(value),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct HostConfig {
     readonly_rootfs: bool,
     privileged: bool,
     cap_drop: Option<Vec<String>>,
-    network_mode: String,
+    network_mode: HelperNetworkMode,
     memory: Option<i64>,
     nano_cpus: Option<i64>,
     pids_limit: Option<i64>,
@@ -162,7 +211,7 @@ struct HostConfig {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct RestartPolicy {
-    name: String,
+    name: RestartPolicyName,
     maximum_retry_count: i64,
 }
 
@@ -171,7 +220,7 @@ struct RestartPolicy {
 struct Mount {
     driver: Option<String>,
     #[serde(rename = "Type")]
-    kind: String,
+    kind: MountKind,
     #[serde(default)]
     name: String,
     source: Option<String>,

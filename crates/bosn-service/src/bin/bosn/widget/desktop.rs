@@ -97,15 +97,18 @@ fn install_focus_rule() -> Result<(), String> {
 }
 
 pub fn install(home: &Path) -> Result<(), String> {
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    use bosn_core::env_key::EnvKey;
+
+    let desktop = EnvKey::XdgCurrentDesktop.read().unwrap_or_default();
     if !desktop
         .split(':')
         .any(|value| value.eq_ignore_ascii_case("KDE"))
-        || std::env::var_os("WAYLAND_DISPLAY").is_none()
+        || !EnvKey::WaylandDisplay.is_set()
     {
         return Ok(());
     }
-    let data = std::env::var_os("XDG_DATA_HOME")
+    let data = EnvKey::XdgDataHome
+        .read_os()
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| home.join(".local/share"));
     let package = data.join("kwin/scripts").join(ID);

@@ -16,14 +16,18 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _env as env
+from _env import EnvKey
 
 SELF = "CI summary"
 EXEMPT = frozenset(
@@ -129,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", type=int, required=True)
     parser.add_argument("--run-attempt", type=int, required=True)
     args = parser.parse_args(argv)
-    fetch = with_retry(_http_fetch(os.environ.get("GITHUB_TOKEN")))
+    fetch = with_retry(_http_fetch(env.get(EnvKey.GITHUB_TOKEN)))
     jobs = fetch_jobs(fetch, args.repo, args.run_id, args.run_attempt)
     for job in jobs:
         mark = "exempt" if job.name in EXEMPT else (job.conclusion or job.status)

@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
-from collections.abc import Iterable
+import sys
+from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _env as env
+from _env import EnvKey
 from ci_queue_timing import fetch_run
 
 REQUIRED = (
@@ -23,9 +27,9 @@ REQUIRED = (
 )
 
 
-def failures(jobs: Iterable[dict[str, Any]]) -> list[str]:
+def failures(jobs: Iterable[Mapping[str, Any]]) -> list[str]:
     """Use the latest attempt of each named job; missing and skipped both fail."""
-    latest: dict[str, dict[str, Any]] = {}
+    latest: dict[str, Mapping[str, Any]] = {}
     for job in jobs:
         name = str(job.get("name", ""))
         if name in REQUIRED and int(job.get("id", 0)) > int(latest.get(name, {}).get("id", 0)):
@@ -47,7 +51,7 @@ def main() -> int:
     if actual.lower() != args.candidate_sha.lower():
         print(f"Full CI candidate mismatch: checkout {actual}, requested {args.candidate_sha}")
         return 1
-    _, jobs = fetch_run(args.repo, args.run_id, os.environ.get("GITHUB_TOKEN"))
+    _, jobs = fetch_run(args.repo, args.run_id, env.get(EnvKey.GITHUB_TOKEN))
     bad = failures(jobs)
     if bad:
         for item in bad:

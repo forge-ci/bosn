@@ -100,14 +100,36 @@ pub(super) struct Access {
     pub write: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HttpMethod {
+    Get,
+    Head,
+    Delete,
+    Other,
+}
+impl HttpMethod {
+    fn parse(raw: &str) -> Self {
+        match raw {
+            "GET" => Self::Get,
+            "HEAD" => Self::Head,
+            "DELETE" => Self::Delete,
+            _ => Self::Other,
+        }
+    }
+    const fn is_write(self) -> bool {
+        !matches!(self, Self::Get | Self::Head)
+    }
+}
+
 /// Collection-level routes that share a prefix with object routes.
 const COLLECTION_ROUTES: &[&str] = &["json", "create", "prune", "search", "load", "get"];
 
 /// The object a request names, if any. Image reads, pushes and tags are
 /// forwarded: images are shared and carry no run label.
 pub(super) fn addressed(method: &str, target: &str) -> Option<Access> {
+    let method = HttpMethod::parse(method);
     let path = api_path(target);
-    let write = !matches!(method, "GET" | "HEAD");
+    let write = method.is_write();
     let access = |kind, id: &str| {
         let id = decode(id);
         (!id.is_empty() && !COLLECTION_ROUTES.contains(&id.as_str())).then_some(Access {
@@ -124,7 +146,7 @@ pub(super) fn addressed(method: &str, target: &str) -> Option<Access> {
         ("networks", Some(id)) => access(Kind::Network, id),
         ("volumes", Some(id)) if parts.next().is_none() => access(Kind::Volume, id),
         // Image names contain slashes: everything after `/images/` is one.
-        ("images", Some(_)) if method == "DELETE" => {
+        ("images", Some(_)) if method == HttpMethod::Delete => {
             access(Kind::Image, path.trim_start_matches("/images/"))
         }
         ("commit", None) => {
@@ -171,6 +193,22 @@ enum Inspected {
     ExecOf(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InspectHttpStatus<'a> {
+    Ok,
+    NotFound,
+    Other(&'a str),
+}
+impl<'a> InspectHttpStatus<'a> {
+    fn parse(raw: &'a str) -> Self {
+        match raw {
+            "200" => Self::Ok,
+            "404" => Self::NotFound,
+            other => Self::Other(other),
+        }
+    }
+}
+
 /// Decide an upstream inspect `response` (an HTTP/1.0 reply) for `kind`.
 fn parse_inspect(kind: Kind, response: &[u8]) -> io::Result<Inspected> {
     let split = response
@@ -181,9 +219,9 @@ fn parse_inspect(kind: Kind, response: &[u8]) -> io::Result<Inspected> {
     let body = &response[split + 4..];
     let malformed =
         |_| io::Error::other(format!("{} inspect returned malformed JSON", kind.noun()));
-    match head.split_whitespace().nth(1).unwrap_or("") {
-        "404" => Ok(Inspected::Owner(Owner::Missing)),
-        "200" => {
+    match InspectHttpStatus::parse(head.split_whitespace().nth(1).unwrap_or("")) {
+        InspectHttpStatus::NotFound => Ok(Inspected::Owner(Owner::Missing)),
+        InspectHttpStatus::Ok => {
             let labels = match kind {
                 Kind::Exec => {
                     let exec: ExecInspect = serde_json::from_slice(body).map_err(malformed)?;
@@ -206,7 +244,7 @@ fn parse_inspect(kind: Kind, response: &[u8]) -> io::Result<Inspected> {
                 },
             ))
         }
-        status => Err(io::Error::other(format!(
+        InspectHttpStatus::Other(status) => Err(io::Error::other(format!(
             "{} inspect answered {status}",
             kind.noun()
         ))),
@@ -298,8 +336,23 @@ struct NetworkingRefs {
     endpoints: Option<BTreeMap<String, serde::de::IgnoredAny>>,
 }
 
-/// Network modes that name no network object.
-const BUILTIN_NETWORK_MODES: &[&str] = &["", "default", "bridge", "host", "none"];
+#[derive(Debug, PartialEq, Eq)]
+enum NetworkModeRef {
+    Builtin,
+    Container(String),
+    Custom(String),
+}
+impl NetworkModeRef {
+    fn parse(raw: String) -> Self {
+        if let Some(container) = raw.strip_prefix("container:") {
+            return Self::Container(container.to_owned());
+        }
+        match raw.as_str() {
+            "" | "default" | "bridge" | "host" | "none" => Self::Builtin,
+            _ => Self::Custom(raw),
+        }
+    }
+}
 
 /// Every object a container create `body` reaches into, as read accesses.
 pub(super) fn create_references(body: &[u8]) -> io::Result<Vec<Access>> {
@@ -335,13 +388,14 @@ pub(super) fn create_references(body: &[u8]) -> io::Result<Vec<Access>> {
         .map(|e| e.into_keys().collect())
         .unwrap_or_default();
     if let Some(mode) = host.network_mode {
-        match mode.strip_prefix("container:") {
-            Some(container) => out.push(read(Kind::Container, container)),
-            None => networks.push(mode),
+        match NetworkModeRef::parse(mode) {
+            NetworkModeRef::Container(container) => out.push(read(Kind::Container, &container)),
+            NetworkModeRef::Custom(network) => networks.push(network),
+            NetworkModeRef::Builtin => {}
         }
     }
     for network in networks {
-        if !BUILTIN_NETWORK_MODES.contains(&network.as_str()) {
+        if let NetworkModeRef::Custom(network) = NetworkModeRef::parse(network) {
             out.push(read(Kind::Network, &network));
         }
     }

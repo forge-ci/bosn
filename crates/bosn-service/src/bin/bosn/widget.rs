@@ -41,8 +41,10 @@ pub fn widget_binary() -> Option<PathBuf> {
 
 /// Is there a desktop to show a widget on?
 pub fn graphical_session() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var_os("DISPLAY").is_some()
+    use bosn_core::env_key::EnvKey;
+
+    EnvKey::WaylandDisplay.is_set()
+        || EnvKey::Display.is_set()
         || cfg!(any(windows, target_os = "macos"))
 }
 
@@ -226,7 +228,9 @@ fn install_unit(state_dir: &Path) {
     bosn_service::ci::config::enable_desktop_ui(state_dir).unwrap_or_else(|error| fail(&error));
     let binary = crate::daemon_exe::install_daemon_executable(state_dir, env!("CARGO_PKG_VERSION"))
         .unwrap_or_else(|error| fail(&error));
-    let home = std::env::var_os("HOME").unwrap_or_else(|| fail("HOME is not set"));
+    let home = bosn_core::env_key::EnvKey::Home
+        .read_os()
+        .unwrap_or_else(|| fail("HOME is not set"));
     let dir = Path::new(&home).join(".config/systemd/user");
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| fail(&e.to_string()));
     let unit = dir.join("bosn-widget.service");

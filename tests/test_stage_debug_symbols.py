@@ -69,7 +69,7 @@ class ReleaseProfileTests(unittest.TestCase):
 
     def test_darwin_wheels_ask_cargo_for_a_packed_dsym(self):
         backend = (ROOT / "bosn_build_backend.py").read_text()
-        self.assertIn('"CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO"', backend)
+        self.assertIn("EnvKey.CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO", backend)
         self.assertIn('"packed"', backend)
 
 

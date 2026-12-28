@@ -393,10 +393,16 @@ pub struct SetupReconcileRecord {
     pub(crate) name: String,
     #[pyo3(get)]
     pub(crate) generation: String,
-    #[pyo3(get)]
-    pub(crate) drift: String,
+    pub(crate) drift: bosn_service::SetupReconcileDrift,
     #[pyo3(get)]
     pub(crate) repair_token: Option<String>,
+}
+#[pymethods]
+impl SetupReconcileRecord {
+    #[getter]
+    pub(crate) fn drift(&self) -> &'static str {
+        self.drift.as_str()
+    }
 }
 #[derive(Debug)]
 #[pyclass(module = "bosn._native", frozen)]
@@ -420,7 +426,7 @@ impl SetupReconcilePreviewPage {
                             id: v.id.clone(),
                             name: v.name.clone(),
                             generation: v.generation.clone(),
-                            drift: v.drift.clone(),
+                            drift: v.drift,
                             repair_token: v.repair_token.clone(),
                         },
                     )
@@ -616,6 +622,21 @@ impl From<ServiceJobLogPage> for JobLogPage {
     }
 }
 
+/// Closed-set app source kind exposed to Python as a stable string (STR-01).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SetupAppSourceKind {
+    PinnedImage,
+    InlineDockerfile,
+}
+impl SetupAppSourceKind {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::PinnedImage => "pinned_image",
+            Self::InlineDockerfile => "inline_dockerfile",
+        }
+    }
+}
+
 /// Immutable receipt returned by [`Client::plan_setup`].
 ///
 /// The receipt deliberately contains no setup-document source bytes.  Its
@@ -623,8 +644,7 @@ impl From<ServiceJobLogPage> for JobLogPage {
 /// Docker execution stay behind a later explicit API.
 #[pyclass(module = "bosn._native", frozen)]
 pub struct SetupPlan {
-    #[pyo3(get)]
-    pub(crate) source_kind: String,
+    pub(crate) source_kind: bosn_setup::SetupSourceKind,
     #[pyo3(get)]
     pub(crate) content_sha256: String,
     #[pyo3(get)]
@@ -634,8 +654,7 @@ pub struct SetupPlan {
     #[pyo3(get)]
     pub(crate) asset_root: Option<String>,
     pub(crate) task_names: Vec<String>,
-    #[pyo3(get)]
-    pub(crate) app_source_kind: String,
+    pub(crate) app_source_kind: SetupAppSourceKind,
     #[pyo3(get)]
     pub(crate) image: Option<String>,
     #[pyo3(get)]
@@ -646,6 +665,16 @@ pub struct SetupPlan {
 
 #[pymethods]
 impl SetupPlan {
+    #[getter]
+    pub(crate) fn source_kind(&self) -> &'static str {
+        source_kind_name(self.source_kind)
+    }
+
+    #[getter]
+    pub(crate) fn app_source_kind(&self) -> &'static str {
+        self.app_source_kind.as_str()
+    }
+
     /// Task names as an immutable tuple in validated lexical order.
     #[getter]
     pub(crate) fn task_names(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
@@ -656,15 +685,17 @@ impl SetupPlan {
 impl From<RustSetupPlan> for SetupPlan {
     fn from(value: RustSetupPlan) -> Self {
         let (app_source_kind, image, dockerfile_path) = match value.app_source {
-            SetupPlanAppSource::PinnedImage { image } => ("pinned_image".into(), Some(image), None),
+            SetupPlanAppSource::PinnedImage { image } => {
+                (SetupAppSourceKind::PinnedImage, Some(image), None)
+            }
             SetupPlanAppSource::InlineDockerfile { dockerfile_path } => (
-                "inline_dockerfile".into(),
+                SetupAppSourceKind::InlineDockerfile,
                 None,
                 Some(dockerfile_path.to_string_lossy().into_owned()),
             ),
         };
         Self {
-            source_kind: source_kind_name(value.source_kind).into(),
+            source_kind: value.source_kind,
             content_sha256: value.content_sha256,
             schema_version: value.schema_version,
             workspace: value.workspace_root.to_string_lossy().into_owned(),

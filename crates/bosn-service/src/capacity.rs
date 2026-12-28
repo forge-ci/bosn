@@ -24,6 +24,7 @@
 //! Precedence, highest first: `bosn daemon serve` flags, `BOSN_RUNNER_*`
 //! environment variables, `<state-dir>/runners.toml`, then the defaults.
 
+use bosn_core::env_key::EnvKey;
 use std::{path::Path, time::Duration};
 mod task_cpu;
 pub(crate) use task_cpu::resolve_task_cpus;
@@ -89,7 +90,20 @@ impl RunnerCapacity {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(format!("{CONFIG_FILE}: {error}")),
         }
-        capacity.apply_env(|name| std::env::var(name).ok())?;
+        capacity.apply_env(|name| {
+            [
+                EnvKey::BosnRunnerSlots,
+                EnvKey::BosnControlSlots,
+                EnvKey::BosnRunnerCpus,
+                EnvKey::BosnMaxTaskCpus,
+                EnvKey::BosnRunnerMemory,
+                EnvKey::BosnStallSeconds,
+                EnvKey::BosnDockerProxy,
+            ]
+            .into_iter()
+            .find(|key| key.as_str() == name)
+            .and_then(EnvKey::read)
+        })?;
         Ok(capacity)
     }
 
@@ -123,13 +137,13 @@ impl RunnerCapacity {
 
     pub fn apply_env(&mut self, get: impl Fn(&str) -> Option<String>) -> Result<(), String> {
         for (variable, key) in [
-            ("BOSN_RUNNER_SLOTS", "slots"),
-            ("BOSN_CONTROL_SLOTS", "control_slots"),
-            ("BOSN_RUNNER_CPUS", "cpus"),
-            ("BOSN_MAX_TASK_CPUS", "max_task_cpus"),
-            ("BOSN_RUNNER_MEMORY", "memory"),
-            ("BOSN_STALL_SECONDS", "stall_seconds"),
-            ("BOSN_DOCKER_PROXY", "docker_proxy"),
+            (EnvKey::BosnRunnerSlots.as_str(), "slots"),
+            (EnvKey::BosnControlSlots.as_str(), "control_slots"),
+            (EnvKey::BosnRunnerCpus.as_str(), "cpus"),
+            (EnvKey::BosnMaxTaskCpus.as_str(), "max_task_cpus"),
+            (EnvKey::BosnRunnerMemory.as_str(), "memory"),
+            (EnvKey::BosnStallSeconds.as_str(), "stall_seconds"),
+            (EnvKey::BosnDockerProxy.as_str(), "docker_proxy"),
         ] {
             if let Some(value) = get(variable).filter(|v| !v.trim().is_empty()) {
                 self.set(key, &value)
@@ -181,11 +195,9 @@ impl RunnerCapacity {
                 self.stall_after = (seconds > 0).then(|| Duration::from_secs(seconds));
             }
             "docker_proxy" => {
-                self.docker_proxy = match value {
-                    "1" | "true" | "on" | "yes" => true,
-                    "0" | "false" | "off" | "no" => false,
-                    _ => return Err(format!("`{key}` must be true or false")),
-                } && cfg!(target_os = "linux");
+                self.docker_proxy = bosn_core::env_flag::parse_strict_bool(value)
+                    .ok_or_else(|| format!("`{key}` must be true or false"))?
+                    && cfg!(target_os = "linux");
             }
             _ => return Err(format!("unknown setting `{key}`")),
         }
