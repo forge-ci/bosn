@@ -74,11 +74,13 @@ def _assert_all_covered(commands: list[list[str]], where: str) -> None:
 
 
 def soldr_lint_fmt_commands(commands: list[list[str]]) -> list[list[str]]:
-    """`soldr lint rust [--manifest-path M]` formats that workspace (`--all`
+    """`soldr lint [rust] [--manifest-path M]` formats that workspace (`--all`
     over its members) when its manifest's lint steps include fmt."""
     out = list(commands)
     for command in commands:
-        if command[:3] != ["soldr", "lint", "rust"]:
+        if command[:2] != ["soldr", "lint"]:
+            continue
+        if len(command) > 2 and command[2] in ("python", "deps", "ci", "plan"):
             continue
         manifest = (
             command[command.index("--manifest-path") + 1]
@@ -101,7 +103,7 @@ def test_local_gate_lint_lane_formats_every_manifest() -> None:
 
 
 def test_lint_formats_every_manifest() -> None:
-    _assert_all_covered(lint.CHECKS, "ci/lint.py (./lint)")
+    _assert_all_covered(soldr_lint_fmt_commands(lint.CHECKS), "ci/lint.py (./lint)")
 
 
 def test_an_uncovered_owned_manifest_is_still_refused(

@@ -37,7 +37,11 @@ def test_lint_never_runs_under_bosn() -> None:
         command = lane["run"]
         tool, action = command[1:3]
         if tool == "lint":
-            assert action == "rust" and "--check" in command, name
+            assert "--check" in command, name
+            if name == "lint":
+                # Unified workspace lint must NOT pass `rust` subcommand, which
+                # skips `[workspace.metadata.soldr.lint]` `python` steps (#775).
+                assert action != "rust", name
         else:
             assert tool == "cargo" and action in ("check", "test"), name
             if action == "test":
@@ -71,11 +75,16 @@ def test_the_remote_lint_job_runs_the_host_lint_lanes() -> None:
     for name, lane in GATE["lanes"].items():
         assert shlex.join(lane["run"]) in commands, name
     root = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
-    extra = [" ".join(cmd) for cmd in root["workspace"]["metadata"]["soldr"]["lint"]["extra"]]
+    lint_meta = root["workspace"]["metadata"]["soldr"]["lint"]
+    assert {"fmt", "clippy", "python"} <= set(lint_meta["steps"])
+    extra = [" ".join(cmd) for cmd in lint_meta["extra"]]
     assert any("ci/lint.py --no-soldr" in cmd for cmd in extra)
     # `ci-lint local-gate run` checks the shared policy itself.
     assert not any("ci-lint" in cmd for cmd in extra)
     assert not any(cmd.startswith("soldr") for cmd in extra), "an extra may not re-enter soldr"
+    # Standalone ruff/basedpyright/clippy must never appear outside `soldr lint` (#775).
+    for forbidden in ("ruff", "basedpyright", "clippy"):
+        assert not any(forbidden in cmd for cmd in extra), forbidden
     linux = [step.get("run", "") for step in WORKFLOW["jobs"]["linux"]["steps"]]
     assert "./test" in linux
     definition = yaml.safe_load((ROOT / "ci-attestations.yml").read_text(encoding="utf-8"))

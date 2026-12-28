@@ -331,11 +331,12 @@ jobs:
   # bosn: lint never runs under bosn (a bosn/act container breaks the host's
   # lint caching). Its single command is the local gate's host soldr lane
   # `lint`, so an attested, trusted PR head skips it (GATE-008/010).
-  # `soldr lint` runs rustfmt and Clippy, then its Cargo.toml extras: the
-  # kernal-api boundary, ruff, basedpyright and the repository guards (including
-  # the hosted-macOS runner policy). Widget linting runs in the path-selected
-  # `widget` job; cross-target release checks run in `cross-check` when full
-  # wheel builds are not already running (forge-ci/ci.yml#758, CMP-06).
+  # `soldr lint` runs rustfmt, Clippy, and Python (Ruff + basedpyright) via
+  # `[workspace.metadata.soldr.lint]` `steps = ["fmt", "clippy", "python"]`,
+  # then its Cargo.toml extras: the kernal-api boundary and repository guards
+  # (including the hosted-macOS runner policy). Widget linting runs in the
+  # path-selected `widget` job; cross-target release checks run in `cross-check`
+  # when full wheel builds are not already running (forge-ci/ci.yml#758, #775, CMP-06).
   lint:
     name: Lint (rustfmt, Clippy, Python, policy)
     needs: [verify]
@@ -379,7 +380,7 @@ jobs:
 
       - name: soldr lint (workspace)
         run: >-
-          PYO3_PYTHON="$(command -v python)" soldr lint rust --check --locked
+          PYO3_PYTHON="$(command -v python)" soldr lint --check --locked
           --features bosn-python/embedded-python-tests
 
   # Parallel cross-target release wheel checks + Windows daemon link (CMP-06,
