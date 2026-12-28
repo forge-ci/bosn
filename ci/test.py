@@ -26,7 +26,7 @@ def docker_tests_enabled() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
-    cmd = ["pytest", "-v"]
+    cmd = ["pytest", "-q"]
     if not docker_tests_enabled():
         print("Docker tests disabled for this platform; running unit tests only.")
         cmd += ["-m", "not docker"]

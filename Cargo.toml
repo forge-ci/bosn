@@ -12,6 +12,84 @@ exclude = ["crates/bosn-widget"]
 version = "0.1.33"
 repository = "https://github.com/forge-ci/bosn"
 
+# CMP-04 (forge-ci/ci.yml#758): keep line-tables-only debuginfo for workspace
+# crates, drop external-dep DWARF, optimize proc-macros/build scripts, and
+# optimize hot serialization, crypto, and SQLite dependencies in both dev and
+# test (mirrored identically so dev and test share Cargo/zccache fingerprints).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.build-override]
+opt-level = 3
+debug = false
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.dev.package.serde]
+opt-level = 2
+
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.serde_yaml]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.prost]
+opt-level = 2
+
+[profile.dev.package.rusqlite]
+opt-level = 2
+
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.dev.package.toml]
+opt-level = 2
+
+[profile.dev.package.schemars]
+opt-level = 2
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.build-override]
+opt-level = 3
+debug = false
+
+[profile.test.package."*"]
+debug = false
+
+[profile.test.package.serde]
+opt-level = 2
+
+[profile.test.package.serde_json]
+opt-level = 2
+
+[profile.test.package.serde_yaml]
+opt-level = 2
+
+[profile.test.package.sha2]
+opt-level = 3
+
+[profile.test.package.prost]
+opt-level = 2
+
+[profile.test.package.rusqlite]
+opt-level = 2
+
+[profile.test.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.test.package.toml]
+opt-level = 2
+
+[profile.test.package.schemars]
+opt-level = 2
+
 # REL-009 (bosn#906): released binaries must be symbolizable. Keep line
 # tables (function, file and line for a backtrace) and never strip at build
 # time: ci/stage_debug_symbols.py carves the debug info out of the wheel's
