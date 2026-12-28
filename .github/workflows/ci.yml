@@ -104,7 +104,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: forge-ci/ci.yml
-          ref: 8774959be58a4cc1cd1c1dd006616a50103ff8ba
+          ref: 9b4a79f6e37f49f4ac8e4df126127e19fcaeb848
           path: .ci-lint
           persist-credentials: false
           sparse-checkout: ci_lint
@@ -349,7 +349,7 @@ jobs:
   # bosn: lint never runs under bosn (a bosn/act container breaks the host's
   # lint caching). Its single command is the local gate's host soldr lane
   # `lint`, so an attested, trusted PR head skips it (GATE-008/010).
-  # `soldr lint` runs rustfmt, Clippy, and Python (Ruff + basedpyright) via
+  # `soldr lint` runs rustfmt, Clippy, and Python (Ruff + pyrighter) via
   # `[workspace.metadata.soldr.lint]` `steps = ["fmt", "clippy", "python"]`,
   # then its Cargo.toml extras: the kernal-api boundary and repository guards
   # (including the hosted-macOS runner policy). Widget linting runs in the

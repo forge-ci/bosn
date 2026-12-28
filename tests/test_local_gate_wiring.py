@@ -22,6 +22,7 @@ LINT_WORDS = (
     "dylint",
     "ruff",
     "basedpyright",
+    "pyrighter",
     "soldr lint",
     "./lint",
     "ci/lint.py",
