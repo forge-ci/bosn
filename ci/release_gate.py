@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# pyright: strict
 """The pretag release gate: nothing tags or publishes before full CI passed on the SHA.
 
 A release is requested by dispatching ``auto-release.yml`` with an exact candidate
@@ -20,7 +21,7 @@ candidate, and refuses unless:
   - a named issue is open and its body carries ``candidate_sha: <candidate>``
     and ``tag: <tag>`` lines.
 
-Only then does it write ``release=true``, ``tag``, ``sha`` and ``dry_run`` to
+Only then does it write a typed JSON ``plan`` (``ReleasePlan``) to
 ``$GITHUB_OUTPUT``. The tag itself is created later by the publishing jobs,
 which all depend on this one.
 """
@@ -39,7 +40,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TypedDict
+from typing import TypedDict, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _env as env
@@ -179,6 +180,197 @@ class Decision:
     tag: str
     sha: str
     dry_run: bool
+
+
+class ReleasePlanWire(TypedDict):
+    dry_run: bool
+    full_ci_run_id: str
+    issue: str
+    publish_pypi: bool
+    release: bool
+    report_issue: bool
+    sha: str
+    tag: str
+
+
+class GithubReleaseGatePlanWire(TypedDict):
+    allow_github_release: bool
+    issue: str
+    pypi_skipped: bool
+    report_issue: bool
+    sha: str
+    tag: str
+
+
+@dataclass(frozen=True)
+class ReleasePlan:
+    """Typed Stage-1 release plan for `.github/workflows/auto-release.yml` (`# ci-plan:`)."""
+
+    release: bool
+    tag: str
+    sha: str
+    dry_run: bool
+    publish_pypi: bool
+    full_ci_run_id: str
+    issue: str
+    report_issue: bool
+
+    def to_json(self) -> str:  # stringly: edge
+        payload: ReleasePlanWire = {
+            "dry_run": self.dry_run,
+            "full_ci_run_id": self.full_ci_run_id,
+            "issue": self.issue,
+            "publish_pypi": self.publish_pypi,
+            "release": self.release,
+            "report_issue": self.report_issue,
+            "sha": self.sha,
+            "tag": self.tag,
+        }
+        return json.dumps(payload, separators=(",", ":"), sort_keys=True)
+
+
+@dataclass(frozen=True)
+class GithubReleaseGatePlan:
+    """Typed Stage-1 gate plan deciding whether `github-release` may publish (`# ci-plan:`)."""
+
+    allow_github_release: bool
+    pypi_skipped: bool
+    tag: str
+    sha: str
+    issue: str
+    report_issue: bool
+
+    def to_json(self) -> str:  # stringly: edge
+        payload: GithubReleaseGatePlanWire = {
+            "allow_github_release": self.allow_github_release,
+            "issue": self.issue,
+            "pypi_skipped": self.pypi_skipped,
+            "report_issue": self.report_issue,
+            "sha": self.sha,
+            "tag": self.tag,
+        }
+        return json.dumps(payload, separators=(",", ":"), sort_keys=True)
+
+
+@dataclass(frozen=True)
+class NeedSnapshot:
+    """Typed projection of one `toJSON(needs)` job entry."""
+
+    job_id: str
+    result: RunConclusion
+    plan_json: str
+
+
+def _bool(document: Mapping[str, object], key: str) -> bool:  # stringly: edge
+    value = document.get(key)
+    return value if isinstance(value, bool) else False
+
+
+def parse_release_plan_json(raw: str) -> ReleasePlan | None:  # stringly: edge
+    """Parse a serialized `ReleasePlan` JSON string, returning None if absent/invalid."""
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        parsed: object = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(parsed, Mapping):
+        return None
+    doc = cast("Mapping[str, object]", parsed)
+    return ReleasePlan(
+        release=_bool(doc, "release"),
+        tag=_text(doc, "tag"),
+        sha=_text(doc, "sha"),
+        dry_run=_bool(doc, "dry_run"),
+        publish_pypi=_bool(doc, "publish_pypi"),
+        full_ci_run_id=_text(doc, "full_ci_run_id"),
+        issue=_text(doc, "issue"),
+        report_issue=_bool(doc, "report_issue"),
+    )
+
+
+def parse_needs_json(raw: str) -> tuple[NeedSnapshot, ...]:  # stringly: edge
+    """Parse GitHub Actions `toJSON(needs)` into typed `NeedSnapshot` entries."""
+    text = raw.strip()
+    if not text:
+        return ()
+    try:
+        parsed: object = json.loads(text)
+    except ValueError:
+        return ()
+    if not isinstance(parsed, Mapping):
+        return ()
+    doc = cast("Mapping[str, object]", parsed)
+    entries: list[NeedSnapshot] = []
+    for job_id, raw_entry in doc.items():
+        if not isinstance(raw_entry, Mapping):
+            continue
+        entry_map = cast("Mapping[str, object]", raw_entry)
+        result = _parse_conclusion(_text(entry_map, "result"))
+        raw_outputs = entry_map.get("outputs")
+        plan_json = (
+            _text(cast("Mapping[str, object]", raw_outputs), "plan")
+            if isinstance(raw_outputs, Mapping)
+            else ""
+        )
+        entries.append(NeedSnapshot(job_id=job_id, result=result, plan_json=plan_json))
+    return tuple(entries)
+
+
+def _need_entry(entries: tuple[NeedSnapshot, ...], job_id: str) -> NeedSnapshot | None:
+    for entry in entries:
+        if entry.job_id == job_id:
+            return entry
+    return None
+
+
+def evaluate_github_release_gate(raw_needs: str) -> GithubReleaseGatePlan:
+    """Decide whether `github-release` may run after `guard`, `collect`, and `publish-pypi`."""
+    entries = parse_needs_json(raw_needs)
+    guard = _need_entry(entries, "guard")
+    collect = _need_entry(entries, "collect")
+    publish_pypi = _need_entry(entries, "publish-pypi")
+    guard_plan = parse_release_plan_json(guard.plan_json) if guard is not None else None
+    guard_ok = (
+        guard is not None
+        and guard.result is RunConclusion.SUCCESS
+        and guard_plan is not None
+        and guard_plan.release
+        and not guard_plan.dry_run
+    )
+    collect_ok = collect is not None and collect.result is RunConclusion.SUCCESS
+    pypi_result = publish_pypi.result if publish_pypi is not None else RunConclusion.NONE
+    pypi_ok = pypi_result in (RunConclusion.SUCCESS, RunConclusion.SKIPPED)
+    return GithubReleaseGatePlan(
+        allow_github_release=guard_ok and collect_ok and pypi_ok,
+        pypi_skipped=pypi_result is RunConclusion.SKIPPED,
+        tag=guard_plan.tag if guard_plan is not None else "",
+        sha=guard_plan.sha if guard_plan is not None else "",
+        issue=guard_plan.issue if guard_plan is not None else "",
+        report_issue=guard_plan.report_issue if guard_plan is not None else False,
+    )
+
+
+def build_release_plan(
+    decision: Decision,
+    *,
+    full_ci_run_id: str,
+    issue: str = "",
+    publish_pypi_enabled: bool = False,
+) -> ReleasePlan:
+    """Build the typed `ReleasePlan` emitted by the `guard` job."""
+    cleaned_issue = issue.strip()
+    return ReleasePlan(
+        release=True,
+        tag=decision.tag,
+        sha=decision.sha,
+        dry_run=decision.dry_run,
+        publish_pypi=(not decision.dry_run) and publish_pypi_enabled,
+        full_ci_run_id=full_ci_run_id.strip(),
+        issue=cleaned_issue,
+        report_issue=bool(cleaned_issue),
+    )
 
 
 def _text(document: Mapping[str, object], key: str) -> str:  # stringly: edge
@@ -338,7 +530,8 @@ def _get(url: str, token: str) -> object:  # stringly: edge
 def _object(value: object) -> dict[str, object]:  # stringly: edge
     if not isinstance(value, dict):
         raise GateError("GitHub API returned a non-object document")
-    return {str(key): item for key, item in value.items()}
+    raw_dict = cast("dict[object, object]", value)
+    return {str(key): item for key, item in raw_dict.items()}
 
 
 def fetch_run(repo: str, run_id: int, token: str) -> CiRun:  # stringly: edge
@@ -348,7 +541,8 @@ def fetch_run(repo: str, run_id: int, token: str) -> CiRun:  # stringly: edge
     page = 1
     while True:
         batch = _object(_get(f"{base}/jobs?filter=all&per_page=100&page={page}", token)).get("jobs")
-        items = [_object(job) for job in batch] if isinstance(batch, list) else []
+        raw_list = cast("list[object]", batch) if isinstance(batch, list) else []
+        items = [_object(job) for job in raw_list]
         jobs.extend(items)
         if len(items) < 100:
             return parse_run(run, jobs)
@@ -383,26 +577,46 @@ def main(argv: Sequence[str] | None = None) -> int:
     cmd.add_argument("--ci-run-id", required=True)
     cmd.add_argument("--issue", default="")
     cmd.add_argument("--dry-run", default="true", choices=("true", "false"))
+    cmd.add_argument("--publish-pypi", default="")
     cmd.add_argument("--repo", default=env.get(EnvKey.GITHUB_REPOSITORY, "forge-ci/bosn"))
     cmd.add_argument("--output", type=Path)
     cmd.add_argument("--summary", type=Path)
+
+    gate_cmd = sub.add_parser("gate-github-release")
+    gate_cmd.add_argument("--needs-json", required=True)
+    gate_cmd.add_argument("--output", type=Path)
+
     args = parser.parse_args(argv)
+    if args.command == "gate-github-release":
+        gate_plan = evaluate_github_release_gate(args.needs_json)
+        if args.output:
+            with args.output.open("a", encoding="utf-8") as output:
+                output.write(f"plan={gate_plan.to_json()}\n")
+        print(
+            f"github-release gate: allow={gate_plan.allow_github_release}, "
+            f"pypi_skipped={gate_plan.pypi_skipped}"
+        )
+        return 0
+
     try:
         decision = resolve(args)
     except GateError as error:
         print(f"::error::release gate: {error}", file=sys.stderr)
         return 1
+    plan = build_release_plan(
+        decision,
+        full_ci_run_id=args.ci_run_id,
+        issue=args.issue,
+        publish_pypi_enabled=env.flag_value(args.publish_pypi),
+    )
     line = (
-        f"Releasing {decision.tag} from {decision.sha}: full CI run {args.ci_run_id} is green "
-        f"on that exact SHA (dry run: {str(decision.dry_run).lower()})"
+        f"Releasing {plan.tag} from {plan.sha}: full CI run {plan.full_ci_run_id} is green "
+        f"on that exact SHA (dry run: {str(plan.dry_run).lower()})"
     )
     print(line)
     if args.output:
         with args.output.open("a", encoding="utf-8") as output:
-            output.write(
-                f"release=true\ntag={decision.tag}\nsha={decision.sha}\n"
-                f"dry_run={str(decision.dry_run).lower()}\n"
-            )
+            output.write(f"plan={plan.to_json()}\n")
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as summary:
             summary.write(line + "\n")

@@ -111,6 +111,8 @@ def test_lint_stringly_red_then_green() -> None:
 def test_ci_widget_label_selects_widget_lane_via_planner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import json
+
     payload = tmp_path / "pr.json"
     payload.write_text(
         '{"pull_request": {"base": {"sha": ""}, "labels": [{"name": "ci-widget"}]}}',
@@ -132,5 +134,7 @@ def test_ci_widget_label_selects_widget_lane_via_planner(
     )
     select_ci_tier.main()
     lines = output.read_text(encoding="utf-8").splitlines()
-    assert "tier=minimal" in lines
-    assert "widget=true" in lines
+    assert len(lines) == 1 and lines[0].startswith("plan=")
+    plan = json.loads(lines[0].removeprefix("plan="))
+    assert plan["tier"] == "minimal"
+    assert plan["run_widget"] is True

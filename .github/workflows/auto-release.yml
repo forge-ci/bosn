@@ -70,10 +70,7 @@ jobs:
       contents: read
       issues: read
     outputs:
-      release: ${{ steps.source.outputs.release }}
-      tag: ${{ steps.source.outputs.tag }}
-      sha: ${{ steps.source.outputs.sha }}
-      dry_run: ${{ steps.source.outputs.dry_run }}
+      plan: ${{ steps.source.outputs.plan }} # ci-plan: ci/release_gate.py::ReleasePlan
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,18 +90,20 @@ jobs:
           CI_RUN_ID: ${{ inputs.full_ci_run_id }}
           ISSUE: ${{ inputs.issue }}
           DRY_RUN: ${{ inputs.dry_run }}
+          PUBLISH_PYPI: ${{ vars.PUBLISH_PYPI }}
         run: >-
           python ci/release_gate.py resolve
           --candidate-sha "$CANDIDATE_SHA" --ci-run-id "$CI_RUN_ID"
           --issue "$ISSUE" --dry-run "$DRY_RUN"
+          --publish-pypi "$PUBLISH_PYPI"
           --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Tag matches the release version, and nothing else declares one
-        if: steps.source.outputs.release == 'true'
-        run: python ci/verify_release.py source --tag "${{ steps.source.outputs.tag }}"
+        if: ${{ fromJSON(steps.source.outputs.plan || '{}').release }}
+        run: python ci/verify_release.py source --tag "${{ fromJSON(steps.source.outputs.plan || '{}').tag }}"
 
       - name: kernal-api comes from crates.io, exactly
-        if: steps.source.outputs.release == 'true'
+        if: ${{ fromJSON(steps.source.outputs.plan || '{}').release }}
         shell: bash
         run: |
           set -euo pipefail
@@ -118,9 +117,9 @@ jobs:
   native-wheel:
     name: Native wheel (${{ matrix.os }})
     needs: guard
-    if: needs.guard.outputs.release == 'true'
+    if: ${{ fromJSON(needs.guard.outputs.plan || '{}').release }}
     env:
-      RELEASE_TAG: ${{ needs.guard.outputs.tag }}
+      RELEASE_TAG: ${{ fromJSON(needs.guard.outputs.plan || '{}').tag }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -134,7 +133,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.guard.outputs.sha }}
+          ref: ${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}
 
       - name: Set up Python ${{ matrix.python }}
         uses: actions/setup-python@v5
@@ -223,9 +222,9 @@ jobs:
   darwin-wheel:
     name: Darwin wheel (${{ matrix.target }}, Linux-hosted Soldr)
     needs: guard
-    if: needs.guard.outputs.release == 'true'
+    if: ${{ fromJSON(needs.guard.outputs.plan || '{}').release }}
     env:
-      RELEASE_TAG: ${{ needs.guard.outputs.tag }}
+      RELEASE_TAG: ${{ fromJSON(needs.guard.outputs.plan || '{}').tag }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
@@ -238,7 +237,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.guard.outputs.sha }}
+          ref: ${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -314,7 +313,7 @@ jobs:
   darwin-hosted-smoke:
     name: Hosted macOS release wheel smoke (${{ matrix.target }})
     needs: [guard, darwin-wheel]
-    if: needs.guard.outputs.release == 'true'
+    if: ${{ fromJSON(needs.guard.outputs.plan || '{}').release }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -327,7 +326,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.guard.outputs.sha }}
+          ref: ${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -344,14 +343,14 @@ jobs:
       actions: read
       contents: read
     needs: [guard, native-wheel, darwin-wheel, darwin-hosted-smoke]
-    if: needs.guard.outputs.release == 'true'
+    if: ${{ fromJSON(needs.guard.outputs.plan || '{}').release }}
     env:
-      RELEASE_TAG: ${{ needs.guard.outputs.tag }}
+      RELEASE_TAG: ${{ fromJSON(needs.guard.outputs.plan || '{}').tag }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.guard.outputs.sha }}
+          ref: ${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -386,14 +385,14 @@ jobs:
       - name: Download the desktop archive from the exact full CI run
         uses: actions/download-artifact@v4
         with:
-          name: bosn-widget-linux-${{ needs.guard.outputs.sha }}
-          run-id: ${{ inputs.full_ci_run_id }}
+          name: bosn-widget-linux-${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}
+          run-id: ${{ fromJSON(needs.guard.outputs.plan || '{}').full_ci_run_id }}
           github-token: ${{ github.token }}
           path: widget-dist
 
       - name: Verify desktop archive source, version and checksums
         env:
-          RELEASE_SHA: ${{ needs.guard.outputs.sha }}
+          RELEASE_SHA: ${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}
         run: |
           python ci/widget_artifact.py verify "widget-dist/bosn-widget-${RELEASE_TAG}-x86_64-unknown-linux-gnu.tar.gz" --version "${RELEASE_TAG#v}" --source-sha "$RELEASE_SHA"
 
@@ -436,9 +435,9 @@ jobs:
   publish-pypi:
     name: Publish to PyPI
     needs: [guard, collect]
-    if: ${{ needs.guard.outputs.release == 'true' && needs.guard.outputs.dry_run == 'false' && vars.PUBLISH_PYPI == 'true' }}
+    if: ${{ fromJSON(needs.guard.outputs.plan || '{}').publish_pypi }}
     env:
-      RELEASE_TAG: ${{ needs.guard.outputs.tag }}
+      RELEASE_TAG: ${{ fromJSON(needs.guard.outputs.plan || '{}').tag }}
     runs-on: ubuntu-latest
     # Must equal the environment on the PyPI trusted-publisher entry.
     environment: pypi
@@ -487,19 +486,42 @@ jobs:
           packages-dir: dist
           skip-existing: true
 
+  github-release-gate:
+    name: Gate GitHub release
+    needs: [guard, collect, publish-pypi]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.gate.outputs.plan }} # ci-plan: ci/release_gate.py::GithubReleaseGatePlan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(needs.guard.outputs.plan || '{}').sha || github.sha }}
+          sparse-checkout: |
+            ci/release_gate.py
+            ci/_env.py
+            ci/verify_full_coverage.py
+            ci/verify_release.py
+            ci/ci_queue_timing.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Evaluate GitHub release gate
+        id: gate
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: >-
+          python3 ci/release_gate.py gate-github-release
+          --needs-json "$NEEDS_JSON" --output "$GITHUB_OUTPUT"
+
   github-release:
     name: GitHub release
-    needs: [guard, collect, publish-pypi]
+    needs: [github-release-gate]
     # After PyPI succeeds, or when PyPI publishing is switched off; never after
     # a failed upload, so a GitHub release never advertises a version PyPI lacks.
-    if: >-
-      ${{ always()
-      && needs.guard.outputs.release == 'true'
-      && needs.collect.result == 'success'
-      && needs.guard.outputs.dry_run == 'false'
-      && (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped') }}
+    if: ${{ always() && !cancelled() && needs.github-release-gate.result == 'success' && fromJSON(needs.github-release-gate.outputs.plan || '{}').allow_github_release }}
     env:
-      RELEASE_TAG: ${{ needs.guard.outputs.tag }}
+      RELEASE_TAG: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').tag }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -525,8 +547,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ needs.guard.outputs.sha }}
-          PYPI_RESULT: ${{ needs.publish-pypi.result }}
+          RELEASE_SHA: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').sha }}
+          PYPI_SKIPPED: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').pypi_skipped }}
         run: |
           set -euo pipefail
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
@@ -539,17 +561,17 @@ jobs:
             gh release create "$RELEASE_TAG" dist/*.whl widget-dist/* symbols-dist/* \
               --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SHA" --generate-notes
           fi
-          if [[ "$PYPI_RESULT" == "skipped" ]]; then
+          if [[ "$PYPI_SKIPPED" == "true" ]]; then
             echo "PyPI: not published (vars.PUBLISH_PYPI is not 'true')." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Report to the release-request issue
-        if: inputs.issue != ''
+        if: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').report_issue }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ inputs.issue }}
-          RELEASE_SHA: ${{ needs.guard.outputs.sha }}
+          ISSUE: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').issue }}
+          RELEASE_SHA: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail

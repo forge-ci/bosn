@@ -26,6 +26,7 @@ COVERED_FILES: tuple[str, ...] = (
     "ci/cancel_superseded.py",
     "ci/ci_queue_timing.py",
     "ci/local_gate.py",
+    "ci/macos_execute_plan.py",
     "ci/native_performance_baseline.py",
     "ci/recovery_wheel_result.py",
     "ci/release_gate.py",
