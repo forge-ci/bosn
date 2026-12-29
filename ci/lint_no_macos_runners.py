@@ -82,8 +82,12 @@ def _allowed_job(file: Path, document: object, path: str) -> bool:
     }:
         return False
     if file.resolve() == Path(__file__).resolve().parents[1] / ".github/workflows/auto-release.yml":
+        allowed_conditions = {
+            "fromJSON(needs.guard.outputs.plan || '{}').release",
+            "${{ fromJSON(needs.guard.outputs.plan || '{}').release }}",
+        }
         return (
-            condition == "needs.guard.outputs.release == 'true'"
+            condition in allowed_conditions
             and isinstance(needs, list)
             and "guard" in needs
             and "darwin-wheel" in needs

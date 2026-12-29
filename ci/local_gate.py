@@ -31,7 +31,7 @@ from _env import EnvKey
 ROOT = Path(__file__).resolve().parent.parent
 
 # The forge-ci/ci.yml commit whose ci-lint this repository's gate is checked by.
-CI_LINT = "git+https://github.com/forge-ci/ci.yml@9b4a79f6e37f49f4ac8e4df126127e19fcaeb848"
+CI_LINT = "git+https://github.com/forge-ci/ci.yml@788865a5f41a6394bf3923ed4e38e2444c9b5be3"
 
 PY = ["uv", "run", "--no-project", "--python", "3.13", "--with", "pyyaml==6.0.2", "python"]
 

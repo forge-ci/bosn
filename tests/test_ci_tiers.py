@@ -18,9 +18,11 @@ CI = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
 
 def test_expensive_jobs_require_selector() -> None:
     jobs = CI["jobs"]
-    for name, tier in {"darwin-cross-wheel": "full"}.items():
+    for name, field in {"darwin-cross-wheel": "run_full"}.items():
         assert "select-tier" in jobs[name]["needs"]
-        assert f"needs.select-tier.outputs.{tier} == 'true'" in str(jobs[name]["steps"])
+        assert f"fromJSON(needs.select-tier.outputs.plan || '{{}}').{field}" in str(
+            jobs[name]["steps"]
+        )
 
 
 def test_required_tiered_jobs_fail_closed_when_selector_fails() -> None:
@@ -36,12 +38,29 @@ def test_required_tiered_jobs_fail_closed_when_selector_fails() -> None:
         assert verify["shell"] == "bash"
         assert verify["if"] == "always()"
         assert verify["env"]["SELECT_RESULT"] == "${{ needs.select-tier.result }}"
+        assert (
+            verify["env"]["CI_TIER"]
+            == "${{ fromJSON(needs.select-tier.outputs.plan || '{}').tier }}"
+        )
+        assert (
+            verify["env"]["RUN_TESTS"]
+            == "${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}"
+        )
+        assert (
+            verify["env"]["RUN_FULL"]
+            == "${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}"
+        )
         assert "minimal:false:false|test:true:false|full:true:true" in verify["run"]
     linux = CI["jobs"]["linux"]
     assert linux["steps"][1]["name"] == "Minimal tier required-check placeholder"
-    assert linux["steps"][1]["if"] == "needs.select-tier.outputs.test != 'true'"
+    assert (
+        linux["steps"][1]["if"]
+        == "${{ !fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}"
+    )
     for step in linux["steps"][2:]:
-        assert step["if"] == "needs.select-tier.outputs.test == 'true'", step
+        assert step["if"] == "${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}", (
+            step
+        )
 
 
 @pytest.mark.parametrize(
@@ -84,9 +103,14 @@ def test_required_wheel_matrix_cells_exist_on_every_tier() -> None:
         cells = set(matrix.get("os", [])) or {cell["target"] for cell in matrix["include"]}
         assert cells == expected_cells
         assert job["steps"][1]["name"] == "Minimal tier required-check placeholder"
-        assert job["steps"][1]["if"] == "needs.select-tier.outputs.full != 'true'"
+        assert (
+            job["steps"][1]["if"]
+            == "${{ !fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}"
+        )
         for step in job["steps"][2:]:
-            assert "needs.select-tier.outputs.full == 'true'" in step.get("if", ""), step
+            assert "fromJSON(needs.select-tier.outputs.plan || '{}').run_full" in step.get(
+                "if", ""
+            ), step
 
 
 def test_required_status_names_remain() -> None:
@@ -167,6 +191,9 @@ def test_manual_and_main_tiers() -> None:
 def test_every_job_checks_out_exact_candidate() -> None:
     # Pool selectors read broker metadata without checking out the candidate.
     selectors = {"pool", "reserve-pool"}
+    stage1_jobs = {"cancel-superseded", "verify", "select-tier"}
+    raw_ref = "${{ inputs.commit_sha || github.event.pull_request.head.sha || github.sha }}"
+    plan_ref = "${{ fromJSON(needs.select-tier.outputs.plan || '{}').candidate_sha || github.sha }}"
     for name, job in CI["jobs"].items():
         if name in selectors:
             assert not any("actions/checkout@" in step.get("uses", "") for step in job["steps"])
@@ -176,15 +203,14 @@ def test_every_job_checks_out_exact_candidate() -> None:
         checkout = next(
             step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")
         )
-        assert checkout["with"]["ref"] == (
-            "${{ inputs.commit_sha || github.event.pull_request.head.sha || github.sha }}"
-        )
+        expected = raw_ref if name in stage1_jobs else plan_ref
+        assert checkout["with"]["ref"] == expected, name
 
 
 def test_full_coverage_sentinel_waits_for_every_lane() -> None:
     job = CI["jobs"]["full-coverage"]
     assert "!cancelled()" in job["if"]
-    assert "needs.select-tier.outputs.full == 'true'" in job["if"]
+    assert "fromJSON(needs.select-tier.outputs.plan || '{}').run_full" in job["if"]
     assert set(job["needs"]) >= {
         "select-tier",
         "lint",
@@ -223,8 +249,10 @@ def test_main_push_and_schedule_run_the_full_tier() -> None:
         assert "event_name != 'push'" not in str(jobs[name].get("if", "")), name
     for name in ("cache-writer", "cache-writer-linux"):
         job = jobs[name]
-        assert job["if"] == "github.event_name == 'push'"
-        assert job.get("needs") == ["verify"]
+        assert (
+            job["if"] == "${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_cache_writer }}"
+        )
+        assert job.get("needs") == ["verify", "select-tier"]
         assert "timeout-minutes" in job, "writers are bounded like every other job"
         assert "CI_REMOTE_ONLY" not in job.get("env", {})
 
@@ -270,7 +298,11 @@ def test_no_job_runs_unconditionally_under_a_cancelled_run() -> None:
     # on merge_group, and is not a required check, so it cannot block a merge.
     for name, job in CI["jobs"].items():
         if name == "queue-cache-janitor":
-            assert job["if"] == "always() && github.event_name == 'merge_group'"
+            expected_janitor = (
+                "${{ always() && needs.select-tier.result == 'success' "
+                "&& fromJSON(needs.select-tier.outputs.plan).run_queue_janitor }}"
+            )
+            assert job["if"] == expected_janitor
             continue
         # The aggregate required check must report after a failed lane, or a
         # skipped required check would pass. A cancelled run's stale FAILURE is
@@ -285,7 +317,7 @@ def test_widget_lane_is_path_selected() -> None:
     # bosn-widget is its own workspace; no routine lane tests it, so a change
     # under it selects the required WebKitGTK job by path (#484, #581).
     job = CI["jobs"]["widget"]
-    assert "needs.select-tier.outputs.widget == 'true'" in job["if"]
+    assert "fromJSON(needs.select-tier.outputs.plan || '{}').run_widget" in job["if"]
     assert CI["jobs"]["select-tier"]["steps"][0]["with"]["fetch-depth"] == 0
     assert select_ci_tier.touches_widget(["crates/bosn-widget/src/placement.rs"])
     assert not select_ci_tier.touches_widget(["crates/bosn-core/src/lib.rs", "docs/ci.md"])
@@ -299,6 +331,8 @@ def test_widget_lane_is_path_selected() -> None:
 def test_an_unreachable_diff_base_selects_the_widget_lane(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    import json
+
     missing = "1" * 40
     payload = tmp_path / "payload.json"
     payload.write_text(f'{{"merge_group": {{"base_sha": "{missing}"}}}}')
@@ -310,6 +344,8 @@ def test_an_unreachable_diff_base_selects_the_widget_lane(
     select_ci_tier.main()
 
     written = output.read_text().splitlines()
-    assert "tier=minimal" in written
-    assert "widget=true" in written
+    assert len(written) == 1 and written[0].startswith("plan=")
+    plan = json.loads(written[0].removeprefix("plan="))
+    assert plan["tier"] == "minimal"
+    assert plan["run_widget"] is True
     assert missing in capsys.readouterr().out

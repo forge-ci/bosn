@@ -40,10 +40,16 @@ jobs:
     name: Check Dell pool availability
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2
-    permissions: {}
+    permissions:
+      contents: read
     outputs:
-      pool-unavailable: ${{ steps.signal.outputs.pool-unavailable }}
+      plan: ${{ steps.plan.outputs.plan }} # ci-plan: ci/macos_execute_plan.py::MacosExecutePlan
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ci/macos_execute_plan.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Decide Dell pool probe
         id: pool-gate
         env:
@@ -52,14 +58,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPOSITORY: ${{ github.repository }}
-        run: |
-          check=false
-          if [[ -n "$POOL_LABELS" && "$POOL_MODE" != "hosted" && "$EVENT_NAME" != "pull_request_target" ]]; then
-            if [[ "$EVENT_NAME" != "pull_request" || "$HEAD_REPO" == "$REPOSITORY" ]]; then
-              check=true
-            fi
-          fi
-          echo "check=$check" >> "$GITHUB_OUTPUT"
+        run: >-
+          python3 ci/macos_execute_plan.py probe
+          --pool-labels "$POOL_LABELS" --pool-mode "$POOL_MODE"
+          --event-name "$EVENT_NAME" --head-repo "$HEAD_REPO"
+          --repository "$REPOSITORY" --output "$GITHUB_OUTPUT"
       - name: Check Signal for a Dell pool outage
         id: signal
         if: ${{ steps.pool-gate.outputs.check == 'true' }}
@@ -75,11 +78,21 @@ jobs:
           else
             echo "::warning::Signal status unknown; queueing on forge-pool"
           fi
+      - name: Emit typed execution plan
+        id: plan
+        env:
+          POOL_UNAVAILABLE: ${{ steps.signal.outputs.pool-unavailable }}
+          RUN_TIMEOUT: ${{ inputs.run-timeout }}
+        run: >-
+          python3 ci/macos_execute_plan.py plan
+          --pool-unavailable "$POOL_UNAVAILABLE"
+          --run-timeout "$RUN_TIMEOUT"
+          --output "$GITHUB_OUTPUT"
 
   build-x64-wheel:
-    needs: pool
+    needs: [pool]
     name: Build x86_64 Darwin wheel on Linux (Soldr)
-    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.pool.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !fromJSON(needs.pool.outputs.plan || '{}').pool_unavailable && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -132,7 +145,7 @@ jobs:
 
   execute-in-recovery:
     name: Install and smoke-test the wheel in a macOS Recovery guest
-    needs: build-x64-wheel
+    needs: [pool, build-x64-wheel]
     # The macOS guest boots through QEMU/KVM, which the Dell runner image does not expose.
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -164,7 +177,7 @@ jobs:
           share-dir: share
           collect: /tmp/w/out
           ram: "8"
-          run-timeout: ${{ inputs.run-timeout || '1500' }}
+          run-timeout: ${{ fromJSON(needs.pool.outputs.plan || '{}').run_timeout }}
           run: |
             set -x
             mkdir -p /tmp/w/out && cd /tmp/w

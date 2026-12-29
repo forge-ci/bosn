@@ -241,13 +241,23 @@ def test_resolve_writes_the_release_only_after_every_check(
     )
     output = tmp_path / "output"
     argv = ["resolve", "--candidate-sha", sha, "--ci-run-id", "7", "--issue", "5"]
-    assert gate.main([*argv, "--dry-run", "false", "--output", str(output)]) == 0
-    assert output.read_text(encoding="utf-8").splitlines() == [
-        "release=true",
-        "tag=v0.1.9",
-        f"sha={sha}",
-        "dry_run=false",
-    ]
+    assert (
+        gate.main([*argv, "--dry-run", "false", "--publish-pypi", "true", "--output", str(output)])
+        == 0
+    )
+    lines = output.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1 and lines[0].startswith("plan=")
+    plan = gate.parse_release_plan_json(lines[0].removeprefix("plan="))
+    assert plan == gate.ReleasePlan(
+        release=True,
+        tag="v0.1.9",
+        sha=sha,
+        dry_run=False,
+        publish_pypi=True,
+        full_ci_run_id="7",
+        issue="5",
+        report_issue=True,
+    )
     output.unlink()
     monkeypatch.setattr(
         gate,
@@ -279,12 +289,33 @@ def test_every_job_waits_for_the_guard_and_the_guard_runs_the_gate() -> None:
     assert steps[0]["with"]["ref"] == "${{ inputs.candidate_sha }}"
     (source,) = [step for step in steps if step.get("id") == "source"]
     assert "ci/release_gate.py resolve" in source["run"]
+
+    def reaches_guard(job_id: str) -> bool:
+        if job_id == "guard":
+            return True
+        raw_needs = jobs[job_id].get("needs", [])
+        deps = raw_needs if isinstance(raw_needs, list) else [raw_needs]
+        return any(reaches_guard(dep) for dep in deps)
+
     for name, job in jobs.items():
         if name == "guard":
             continue
-        needs = job["needs"] if isinstance(job["needs"], list) else [job["needs"]]
-        assert "guard" in needs, name
-        assert "needs.guard.outputs.release == 'true'" in job["if"], name
+        assert reaches_guard(name), name
+        if name == "publish-pypi":
+            assert job["if"] == "${{ fromJSON(needs.guard.outputs.plan || '{}').publish_pypi }}"
+        elif name == "github-release-gate":
+            assert job["if"] == "${{ !cancelled() }}"
+            assert "guard" in job["needs"]
+        elif name == "github-release":
+            expected_gate = (
+                "${{ always() && !cancelled() "
+                "&& needs.github-release-gate.result == 'success' "
+                "&& fromJSON(needs.github-release-gate.outputs.plan || '{}')"
+                ".allow_github_release }}"
+            )
+            assert job["if"] == expected_gate
+        else:
+            assert job["if"] == "${{ fromJSON(needs.guard.outputs.plan || '{}').release }}", name
 
 
 def test_the_tag_is_created_only_by_the_release_job_at_the_guarded_sha() -> None:
@@ -292,9 +323,12 @@ def test_the_tag_is_created_only_by_the_release_job_at_the_guarded_sha() -> None
     assert "git tag" not in text and "git push" not in text
     job = release_workflow()["jobs"]["github-release"]
     (create,) = [s for s in job["steps"] if "gh release create" in s.get("run", "")]
-    assert create["env"]["RELEASE_SHA"] == "${{ needs.guard.outputs.sha }}"
+    assert (
+        create["env"]["RELEASE_SHA"]
+        == "${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').sha }}"
+    )
     assert '--target "$RELEASE_SHA"' in create["run"]
-    assert "needs.guard.outputs.dry_run == 'false'" in job["if"]
+    assert "allow_github_release" in job["if"]
 
 
 def test_desktop_artifact_stays_source_bound_and_separate_from_four_wheels() -> None:
@@ -322,8 +356,14 @@ def test_desktop_artifact_stays_source_bound_and_separate_from_four_wheels() -> 
         for step in collect
         if step.get("with", {}).get("path") == "widget-dist" and "run-id" in step.get("with", {})
     )
-    assert desktop["with"]["run-id"] == "${{ inputs.full_ci_run_id }}"
-    assert desktop["with"]["name"] == "bosn-widget-linux-${{ needs.guard.outputs.sha }}"
+    assert (
+        desktop["with"]["run-id"]
+        == "${{ fromJSON(needs.guard.outputs.plan || '{}').full_ci_run_id }}"
+    )
+    assert (
+        desktop["with"]["name"]
+        == "bosn-widget-linux-${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}"
+    )
     commands = "\n".join(step.get("run", "") for step in collect)
     assert 'ci/verify_release.py wheels --tag "$RELEASE_TAG" dist' in commands
     assert "ci/widget_artifact.py verify" in commands
