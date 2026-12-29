@@ -7,7 +7,7 @@ rust-version = "1.95"
 publish = false
 
 [dependencies]
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 schemars = "=1.2.2"
 thiserror = "=2.0.20"
 kernal-api = { version = "=0.1.31", default-features = false }
