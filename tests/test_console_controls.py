@@ -9,6 +9,8 @@ def test_console_controls() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
     )
     assert "stale events ignored; idle server refresh passed" in result.stdout

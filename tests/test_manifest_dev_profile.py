@@ -51,6 +51,8 @@ def test_manifest_uv_commands_share_dev_profile_default(
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=5,
     )
     # Both wheel installation and the following uv run need the same cache key.

@@ -42,7 +42,13 @@ LISTS = {
 
 def docker(*arguments: str) -> str:
     result = subprocess.run(
-        ["docker", *arguments], check=True, text=True, capture_output=True, timeout=60
+        ["docker", *arguments],
+        check=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        timeout=60,
     )
     return result.stdout.strip()
 
@@ -69,7 +75,12 @@ class Checkout:
 
     def bosn(self, verb: str, *arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            self.command(verb, *arguments), text=True, capture_output=True, timeout=300
+            self.command(verb, *arguments),
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            timeout=300,
         )
 
     def start(self, verb: str, *arguments: str) -> subprocess.Popen[bytes]:
@@ -193,7 +204,9 @@ def test_a_manifest_task_runs_a_compose_service(checkout: Checkout) -> None:
     manifest.write_text("[task.e2e]\ncompose = 'compose.yaml'\nservice = 'tests'\n")
     state = ["--state-dir", str(checkout.state)]
     command = [str(native_binary()), "run", "--task", "e2e", "--manifest", str(manifest), *state]
-    ran = subprocess.run(command, text=True, capture_output=True, timeout=300)
+    ran = subprocess.run(
+        command, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=300
+    )
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == "both services answered\n"
     ran = subprocess.run([*command, "--", "exit 9"], capture_output=True, timeout=300)

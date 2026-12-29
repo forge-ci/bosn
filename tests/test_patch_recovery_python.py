@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import struct
-import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import patch_recovery_python as patcher
 
 LC_LOAD_DYLIB = 0x0C

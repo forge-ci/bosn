@@ -78,7 +78,7 @@ def test_the_remote_lint_job_runs_the_host_lint_lanes() -> None:
     root = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
     lint_meta = root["workspace"]["metadata"]["soldr"]["lint"]
     assert {"fmt", "clippy", "python"} <= set(lint_meta["steps"])
-    extra = [" ".join(cmd) for cmd in lint_meta["extra"]]
+    extra = [shlex.join(cmd) for cmd in lint_meta["extra"]]
     assert any("ci/lint.py --no-soldr" in cmd for cmd in extra)
     # `ci-lint local-gate run` checks the shared policy itself.
     assert not any("ci-lint" in cmd for cmd in extra)

@@ -25,7 +25,7 @@ dev = [
     "pyyaml==6.0.2",
     "pytest>=8.0",
     "ruff>=0.6",
-    "pyrighter @ https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+    "pyrighter @ https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl",
 ]
 
 # Target state is `build-backend = "soldr"` (soldr's own dogfooded pattern), but
@@ -111,12 +111,14 @@ exclude = [
     "build",
     "**/__pycache__",
 ]
+extraPaths = ["ci"]
 pythonVersion = "3.10"
 typeCheckingMode = "standard"
 reportMissingImports = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["ci"]
 markers = [
     "docker: test requires a reachable Docker engine (Linux CI only)",
     "slow: test spawns real processes or builds images",

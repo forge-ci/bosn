@@ -52,6 +52,8 @@ def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         ["docker", *args],
         check=check,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         timeout=DOCKER_TIMEOUT_SECONDS,
     )
@@ -91,7 +93,15 @@ def _native_registry(*arguments: str) -> dict[str, object]:
         "registry",
         *arguments,
     ]
-    completed = subprocess.run(command, check=True, text=True, capture_output=True, timeout=180)
+    completed = subprocess.run(
+        command,
+        check=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        timeout=180,
+    )
     return json.loads(completed.stdout.splitlines()[-1])
 
 

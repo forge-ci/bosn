@@ -39,6 +39,8 @@ def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         ["docker", *args],
         check=check,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         timeout=15,
     )

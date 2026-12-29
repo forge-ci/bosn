@@ -32,7 +32,14 @@ def test_both_lint_drivers_require_full_widget_resolution() -> None:
 
 
 def resolve(root: Path, *extra: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(COMMAND + list(extra), cwd=root, capture_output=True, text=True)
+    return subprocess.run(
+        COMMAND + list(extra),
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
 
 
 def test_current_widget_lock_resolves() -> None:
@@ -58,6 +65,8 @@ def test_stale_widget_lock_requires_full_resolution(tmp_path: Path) -> None:
         ["soldr", "cargo", "generate-lockfile", "--manifest-path", str(widget / "Cargo.toml")],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert generated.returncode == 0, generated.stderr
     manifest.write_text('[package]\nname="bosn-core"\nversion="0.2.0"\n', encoding="utf-8")

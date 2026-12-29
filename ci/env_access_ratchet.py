@@ -174,7 +174,13 @@ def count_file(path: str, source: str | None) -> int:
 
 def tracked_files(root: Path = ROOT) -> list[str]:
     stdout = subprocess.run(
-        ["git", "ls-files"], cwd=root, check=True, capture_output=True, text=True
+        ["git", "ls-files"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     return [path for path in stdout.splitlines() if is_scanned(path)]
 

@@ -5,13 +5,11 @@ from __future__ import annotations
 import hashlib
 import io
 import struct
-import sys
 import tarfile
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import recovery_payload as payload
 
 LC_LOAD_DYLIB = 0x0C

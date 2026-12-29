@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 import tomllib
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 from tracked_files import tracked_files
 
 ROOT = Path(__file__).resolve().parent.parent

@@ -9,7 +9,6 @@ import pytest
 import tomllib
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import select_ci_tier
 
 ROOT = Path(__file__).resolve().parents[1]

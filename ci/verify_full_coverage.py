@@ -47,7 +47,9 @@ def main() -> int:
     parser.add_argument("--run-id", type=int, required=True)
     parser.add_argument("--candidate-sha", required=True)
     args = parser.parse_args()
-    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    actual = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], text=True, encoding="utf-8", errors="replace"
+    ).strip()
     if actual.lower() != args.candidate_sha.lower():
         print(f"Full CI candidate mismatch: checkout {actual}, requested {args.candidate_sha}")
         return 1

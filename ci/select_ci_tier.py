@@ -245,6 +245,8 @@ def changed_files(base: str) -> list[str] | None:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if diff.returncode != 0:
         return None

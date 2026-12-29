@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import struct
-import sys
 import zipfile
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import verify_cross_wheel as verifier
 
 

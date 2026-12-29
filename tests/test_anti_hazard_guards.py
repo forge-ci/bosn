@@ -7,14 +7,13 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "ci"))
+import _env as env
+import env_access_ratchet as ratchet
+import env_flag_boundary as flag_boundary
+import lint_stringly
+import select_ci_tier
 
-import _env as env  # noqa: E402
-import env_access_ratchet as ratchet  # noqa: E402
-import env_flag_boundary as flag_boundary  # noqa: E402
-import lint_stringly  # noqa: E402
-import select_ci_tier  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_env_json_and_adapters_are_in_lockstep() -> None:

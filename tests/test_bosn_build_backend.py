@@ -332,7 +332,12 @@ def test_actual_fake_frontdoor_executable(backend):
     with module._soldr_toolchain_environment():
         # Executable is the fixture shim, never a real Rust tool.
         result = subprocess.run(
-            [os.environ["CARGO"], "metadata"], check=True, capture_output=True, text=True
+            [os.environ["CARGO"], "metadata"],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         assert result.stdout == "soldr-routed:metadata"
 
