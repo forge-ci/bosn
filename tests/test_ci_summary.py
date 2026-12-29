@@ -1,16 +1,15 @@
 """The aggregate `CI summary` gate fails on every unsuccessful non-exempt job."""
 
 import io
-import sys
 import urllib.error
 from pathlib import Path
 
 import pytest
 import yaml
 
+import ci_summary as gate
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "ci"))
-import ci_summary as gate  # noqa: E402
 
 CI = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
 

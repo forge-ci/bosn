@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import urllib.error
 from email.message import Message
@@ -21,10 +20,10 @@ from typing import Any
 import pytest
 import yaml
 
+import release_gate as gate
+from verify_full_coverage import REQUIRED
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "ci"))
-import release_gate as gate  # noqa: E402
-from verify_full_coverage import REQUIRED  # noqa: E402
 
 WORKFLOW = ROOT / ".github/workflows/auto-release.yml"
 CI = ROOT / ".github/workflows/ci.yml"

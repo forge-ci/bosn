@@ -1324,16 +1324,6 @@
                 }
             }
         ],
-        "./ci/select_ci_tier.py": [
-            {
-                "code": "reportUntypedDeserializer",
-                "range": {
-                    "startColumn": 14,
-                    "endColumn": 50,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./ci/sign_windows_release.py": [
             {
                 "code": "reportSysPathMutation",

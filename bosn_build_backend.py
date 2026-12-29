@@ -254,6 +254,8 @@ def _soldr_toolchain_environment() -> Iterator[None]:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     document = _parse_toolchain_link(json.loads(result.stdout))
     expected = {"cargo", "rustfmt", "clippy-driver", "rustc", "rustdoc"}

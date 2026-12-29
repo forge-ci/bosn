@@ -119,7 +119,13 @@ def _is_production_source(path: str) -> bool:
 
 def scan_repo(root: Path = ROOT) -> list[str]:
     files = subprocess.run(
-        ["git", "ls-files"], cwd=root, check=True, capture_output=True, text=True
+        ["git", "ls-files"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout.splitlines()
     findings: list[str] = []
     for path in sorted(files):

@@ -16,11 +16,11 @@ from unittest.mock import patch
 
 import tomllib
 
+import debug_formats as fmt
+import stage_debug_symbols as symbols
+from stage_debug_symbols import Member
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "ci"))
-import debug_formats as fmt  # noqa: E402
-import stage_debug_symbols as symbols  # noqa: E402
-from stage_debug_symbols import Member  # noqa: E402
 
 LINUX = "x86_64-unknown-linux-gnu"
 HAVE_TOOLS = all(shutil.which(t) for t in ("cc", "objcopy", "strip"))

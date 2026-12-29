@@ -18,6 +18,7 @@ Modes:
 from __future__ import annotations
 
 import importlib.util
+import shlex
 import shutil
 import subprocess
 import sys
@@ -128,7 +129,9 @@ def fp_check(cache_file: Path = FP_CACHE_FILE, root: Path = ROOT) -> int | None:
     cmd = [*_fp_base_cmd(cache_file), "check", "--root", str(root)]
     for pattern in FP_EXCLUDES:
         cmd.extend(["--exclude", pattern])
-    result = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+    result = subprocess.run(
+        cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
     if result.returncode in (0, 1):
         return result.returncode
     return None
@@ -145,11 +148,13 @@ def fp_mark(success: bool, cache_file: Path = FP_CACHE_FILE, root: Path = ROOT) 
         cwd=root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
 
 
 def run(cmd: list[str]) -> int:
-    print(f"\n>>> {' '.join(cmd)}", flush=True)
+    print(f"\n>>> {shlex.join(cmd)}", flush=True)
     return subprocess.run(cmd, cwd=ROOT).returncode
 
 

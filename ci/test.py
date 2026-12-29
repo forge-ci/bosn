@@ -7,6 +7,7 @@ the unit suite stands alone without an engine.
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -34,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Docker tests disabled for this platform; running unit tests only.")
         cmd += ["-m", "not docker"]
     cmd += argv
-    print(f">>> {' '.join(cmd)}", flush=True)
+    print(f">>> {shlex.join(cmd)}", flush=True)
     return subprocess.run(cmd, cwd=ROOT).returncode
 
 

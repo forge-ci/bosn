@@ -128,7 +128,7 @@ extra = [
   [
     "uvx",
     "--from",
-    "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+    "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl",
     "--with",
     "pyyaml==6.0.2",
     "--with",

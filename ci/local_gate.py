@@ -19,6 +19,7 @@ individual diagnostic commands and never proves or stamps a gate pass.
 from __future__ import annotations
 
 import argparse
+import shlex
 import subprocess
 import sys
 import time
@@ -84,7 +85,7 @@ def run_lane(name: str) -> int:
         print("Test diagnostics require an isolated Bosn runner", file=sys.stderr)
         return 1
     for command in commands:
-        print(f"\n>>> [{name}] {' '.join(command)}", flush=True)
+        print(f"\n>>> [{name}] {shlex.join(command)}", flush=True)
         started = time.monotonic()
         code = subprocess.run(command, cwd=ROOT).returncode
         print(f"<<< [{name}] exit {code} in {time.monotonic() - started:.1f}s", flush=True)

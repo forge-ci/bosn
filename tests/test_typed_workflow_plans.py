@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 from typing import cast
@@ -11,13 +10,11 @@ from typing import cast
 import pytest
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "ci") not in sys.path:
-    sys.path.insert(0, str(ROOT / "ci"))
+import macos_execute_plan
+import release_gate
+import select_ci_tier
 
-import macos_execute_plan  # noqa: E402
-import release_gate  # noqa: E402
-import select_ci_tier  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
 
 SHA_HEAD = "a" * 40
 SHA_PR = "b" * 40
