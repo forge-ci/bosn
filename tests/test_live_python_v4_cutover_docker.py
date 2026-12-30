@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -22,6 +21,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -35,16 +35,6 @@ DOCKER_TIMEOUT_SECONDS = 20
 
 def _live_docker_enabled() -> bool:
     return os.environ.get("BOSN_RUN_LIVE_DOCKER") == "1"
-
-
-pytestmark = [
-    pytest.mark.docker,
-    pytest.mark.slow,
-    pytest.mark.skipif(
-        not _live_docker_enabled(),
-        reason="set BOSN_RUN_LIVE_DOCKER=1 to run the real Docker cutover acceptance",
-    ),
-]
 
 
 def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -72,18 +62,11 @@ def _require_live_docker_and_image() -> None:
         pytest.skip("live Docker cutover proof needs the pre-pulled pinned Alpine image")
 
 
-def _native_cli_command() -> list[str]:
-    """Use the normal locked workspace CLI with or without the local wrapper."""
-    if soldr := shutil.which("soldr"):
-        return [soldr, "cargo"]
-    return ["cargo"]
-
-
 def _native_registry(*arguments: str) -> dict[str, object]:
     command = [
-        *_native_cli_command(),
+        "soldr",
+        "cargo",
         "run",
-        "-j1",
         "-p",
         "bosn-service",
         "--bin",
@@ -360,6 +343,12 @@ def _read_reconciled_rows(state_dir: Path) -> tuple[str | None, list[tuple[str, 
     return (None if gate is None else gate[0], resources, proofs)
 
 
+@pytest.mark.docker
+@pytest.mark.slow
+@pytest.mark.skipif(
+    not _live_docker_enabled(),
+    reason="set BOSN_RUN_LIVE_DOCKER=1 to run the real Docker cutover acceptance",
+)
 def test_live_docker_native_python_v4_cutover_reconciles_without_lifecycle_mutation(
     tmp_path: Path,
 ) -> None:
@@ -457,3 +446,24 @@ def test_live_docker_native_python_v4_cutover_reconciles_without_lifecycle_mutat
         assert _inspect_container(container) == container_before
         _assert_volume_contents(pinned_volume, f"pinned:{test_id}")
         _assert_volume_contents(shared_volume, f"shared:{test_id}")
+
+
+@pytest.mark.parametrize("resolved", ["/bin/soldr", None])
+def test_cutover_uses_soldr_defaults(resolved: str | None) -> None:
+    with patch("shutil.which", return_value=resolved), patch("subprocess.run") as run:
+        run.return_value.stdout = "{}"
+        _native_registry("status")
+        command = run.call_args.args[0]
+    assert command == [
+        "soldr",
+        "cargo",
+        "run",
+        "-p",
+        "bosn-service",
+        "--bin",
+        "bosn",
+        "--locked",
+        "--",
+        "registry",
+        "status",
+    ]

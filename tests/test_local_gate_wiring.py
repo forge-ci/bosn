@@ -8,6 +8,7 @@ import re
 import shlex
 from pathlib import Path
 
+import pytest
 import tomllib
 import yaml
 
@@ -59,17 +60,67 @@ def test_lint_never_runs_under_bosn() -> None:
 def test_soldr_manages_task_and_ci_parallelism_and_caching() -> None:
     tasks = tomllib.loads((ROOT / "bosn.toml").read_text(encoding="utf-8"))["task"]
     assert "soldr cargo test -p bosn-engine --test native_process" in tasks["daemon-test"]["cmd"]
-    commands = {name: task["cmd"] for name, task in tasks.items()}
-    commands["ci"] = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    for name, task in tasks.items():
+        assert not _has_override(task["cmd"]), name
+
+
+def _has_override(source: str) -> bool:
+    """Check shell commands, YAML environments and split Python argv literals."""
+    code = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("#"))
     override = re.compile(
-        r"\b(?:NEXTEST_TEST_THREADS|RUST_TEST_THREADS|CARGO_BUILD_JOBS)\b"
-        r"|\bsoldr\s+[^&;|]*?(?<!\S)(?:--jobs\b|-j\d*\b|--test-threads\b|--no-cache\b)"
-        r"|-Z\s*threads\b"
+        r"\b(?:NEXTEST_TEST_THREADS|RUST_TEST_THREADS|CARGO_BUILD_JOBS|SOLDR_JOBS|"
+        r"ZCCACHE_FRONTEND_JOBS|ZCCACHE_DISABLE|SOLDR_NATIVE_CACHE)\b[\"'\]]*\s*(?::|=(?!=))"
+        r"|(?:^|[\s\"'])(?:--jobs\b|-j\d*\b|--test-threads\b)|-Z\s*threads\b"
+        r"|\bsoldr[\"',\s\\]+--no-cache\b"
     )
-    for name, command in commands.items():
-        for line in command.splitlines():
-            if not line.lstrip().startswith("#"):
-                assert not override.search(line), (name, line)
+    return bool(override.search(code))
+
+
+def test_alternate_launchers_use_soldr_defaults() -> None:
+    paths = {ROOT / name for name in ("bump", "install", "lint", "push", "test")}
+    for pattern in ("*.py", "*.toml", ".github/workflows/*.y*ml", "docker/*Dockerfile"):
+        paths.update(ROOT.glob(pattern))
+    for directory in ("ci", "tests", "src", "crates", ".github"):
+        for suffix in ("*.py", "*.sh", "*.Dockerfile"):
+            paths.update((ROOT / directory).rglob(suffix))
+    # This file contains deliberate violations. _env.py declares foreign key names.
+    paths.discard(Path(__file__).resolve())
+    paths.discard(ROOT / "ci/_env.py")
+    for path in sorted(paths):
+        assert not _has_override(path.read_text(encoding="utf-8")), path
+    for config in (".cargo/config.toml", ".config/nextest.toml"):
+        text = (ROOT / config).read_text(encoding="utf-8")
+        assert not re.search(r"(?m)^\s*(?:jobs|test-threads)\s*=", text), config
+        assert not _has_override(text), config
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "NEXTEST_TEST_THREADS: 2",
+        "CARGO_BUILD_JOBS=3",
+        "SOLDR_JOBS=1",
+        "soldr --no-cache cargo test",
+        '["soldr", "--no-cache", "cargo", "test"]',
+        "RUSTFLAGS=-Zthreads=1",
+        "ZCCACHE_FRONTEND_JOBS=1",
+        "ZCCACHE_DISABLE=1",
+        "SOLDR_NATIVE_CACHE=0",
+        "soldr cargo build\n  --jobs 1",
+        'subprocess.run(["soldr", "cargo", "run", "-j1"])',
+        'command = [*_native_cli_command(), "run", "-j1"]',
+        'subprocess.run(["soldr", "cargo", "build", "--jobs", "1"])',
+        'env["ZCCACHE_DISABLE"] = "1"',
+    ],
+)
+def test_detect_soldr_override(source: str) -> None:
+    assert _has_override(source)
+
+
+def test_unrelated_cache_controls_and_caller_state_are_allowed() -> None:
+    assert not _has_override("./lint --no-cache")
+    assert not _has_override('assert os.environ["CARGO_BUILD_JOBS"] == "7"')
+    assert not _has_override("SOLDR_ZCCACHE_MODE=copy")
 
 
 def test_the_push_attests_validation_without_test_execution() -> None:
