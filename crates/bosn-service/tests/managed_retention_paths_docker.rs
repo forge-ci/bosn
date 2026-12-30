@@ -1,10 +1,11 @@
 //! Opt-in, live-Docker proofs that managed retention reclaims what the real manifest path creates
 //! and what an abandoned state directory left behind (#545), with nothing foreign touched.
 //!
+//! Run serially because the machine-wide sweep sees the other tests’ catalog entries.
 //! Run them against a throwaway engine with a throwaway machine state root, for example a
 //! privileged `docker:29.7.2` daemon whose socket is `$DOCKER_HOST`, and with
 //! `XDG_STATE_HOME` pointing at an empty temporary directory:
-//! `soldr cargo test -j1 -p bosn-service --test integration --locked -- managed_retention_paths_docker:: --ignored --test-threads 1`
+//! `soldr cargo test -p bosn-service --test integration --locked -- managed_retention_paths_docker:: --ignored --test-threads 1`
 
 use crate::support::retention_docker::*;
 use crate::support::setup_docker::*;

@@ -87,7 +87,7 @@ fn state_text(path: &Path) -> String {
 }
 
 /// Run with:
-/// `soldr cargo test -j1 -p bosn-service --test integration --locked -- setup_remote_https::`
+/// `soldr cargo test -p bosn-service --test integration --locked -- setup_remote_https::`
 ///
 /// The public fixture identity is local test data, trusted only by the native
 /// CLI children. The server never reaches Docker; `setup plan` is the highest

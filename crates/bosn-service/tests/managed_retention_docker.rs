@@ -5,7 +5,7 @@
 //! to it and held.
 //!
 //! Run with:
-//! `soldr cargo test -j1 -p bosn-service --test integration --locked -- --ignored --exact managed_retention_docker::live_docker_managed_retention_reclaims_a_real_setup_app`
+//! `soldr cargo test -p bosn-service --test integration --locked -- --ignored --exact managed_retention_docker::live_docker_managed_retention_reclaims_a_real_setup_app`
 
 use crate::support::setup_docker::*;
 

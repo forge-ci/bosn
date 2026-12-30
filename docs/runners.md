@@ -54,7 +54,7 @@ host. The default does: 32 slots × 4 CPUs is 128 CPUs of quota on 16 CPUs.
 **That oversubscription is intended.** A quota is a ceiling, not a
 reservation: idle slots cost nothing, and a busy machine shares its CPUs
 between running jobs instead of queueing them. The per-slot quota is what
-stops one job (one `cargo build -j16` inside act) from taking every core.
+stops one job (a parallel build inside act) from taking every core.
 To get strict partitioning instead, choose `slots * cpus <= ncpu`, for example
 `slots = 4` and `cpus = 4` on 16 CPUs.
 
