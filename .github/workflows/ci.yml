@@ -211,8 +211,6 @@ jobs:
           save-cache: auto
           # This job is push-only and push only fires for branches: [main].
           save-cache-remote: auto
-          target-cache: false
-          cargo-registry-cache: false
           prebuild-deps: none
           solo-toolchain-cache: "false"
       # The rust lane's exact test build, compiled not run: warms the rustc
@@ -250,7 +248,6 @@ jobs:
           save-cache: auto
           # This job is push-only and push only fires for branches: [main].
           save-cache-remote: auto
-          target-cache: false
           cargo-registry-cache: true
           # Restore dependency build outputs, including vendored OpenSSL C
           # artifacts, before building the checked-out dev wheel (#727).
@@ -303,8 +300,6 @@ jobs:
           # saves per source so workspace units accumulate (#503). On GitHub it
           # saved ancestor keys that no restore read without pinned trusted
           # writers (0 of 349 hits, #756), so GitHub keeps the lockfile key.
-          target-cache: false
-          cargo-registry-cache: false
           prebuild-deps: none
           # A restored solo snapshot can lack the on-demand Clippy binary.
           solo-toolchain-cache: "false"
@@ -376,8 +371,6 @@ jobs:
           job-status: ${{ job.status }}
           save-cache: auto
           save-cache-remote: "false"
-          target-cache: false
-          cargo-registry-cache: false
           prebuild-deps: none
           # A restored solo snapshot can lack the on-demand Clippy binary.
           solo-toolchain-cache: "false"
@@ -429,8 +422,6 @@ jobs:
           job-status: ${{ job.status }}
           save-cache: auto
           save-cache-remote: "false"
-          target-cache: false
-          cargo-registry-cache: false
           prebuild-deps: none
           solo-toolchain-cache: "false"
 
@@ -522,7 +513,6 @@ jobs:
           # Push-only `cache-writer-linux` owns remote saves for linux-gate (CMP-06).
           save-cache-remote: "false"
           # Automatic key under act only, as in the rust job (#503, #756).
-          target-cache: false
           cargo-registry-cache: true
           # Restore dependency build outputs, including vendored OpenSSL C
           # artifacts, before building the checked-out dev wheel (#727).
@@ -706,7 +696,6 @@ jobs:
         uses: forge-ci/setup-soldr@v0 # v0.9.82 or later (floating major)
         with:
           verdicts: "off"
-          cache: false
           cross-targets: ${{ matrix.target }}
 
       - name: Export Soldr target environment
