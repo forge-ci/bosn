@@ -69,11 +69,28 @@ def _has_override(source: str) -> bool:
     code = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("#"))
     override = re.compile(
         r"\b(?:NEXTEST_TEST_THREADS|RUST_TEST_THREADS|CARGO_BUILD_JOBS|SOLDR_JOBS|"
-        r"ZCCACHE_FRONTEND_JOBS|ZCCACHE_DISABLE|SOLDR_NATIVE_CACHE)\b[\"'\]]*\s*(?::|=(?!=))"
+        r"SOLDR_CACHE_ENABLED|ZCCACHE_FRONTEND_JOBS|ZCCACHE_DISABLE|SOLDR_NATIVE_CACHE)"
+        r"\b[\"'\]]*\s*(?::|=(?!=))"
         r"|(?:^|[\s\"'])(?:--jobs\b|-j\d*\b|--test-threads\b)|-Z\s*threads\b"
-        r"|\bsoldr[\"',\s\\]+--no-cache\b"
+        r"|\bsoldr[\"',\s\\]+--no-cache(?![\w-])"
+        r"|\bbuild\.jobs\s*="
     )
     return bool(override.search(code))
+
+
+@pytest.mark.parametrize("workflow", sorted((ROOT / ".github/workflows").glob("*.y*ml")))
+def test_setup_soldr_keeps_managed_caches(workflow: Path) -> None:
+    disabled: list[tuple[str, str, object]] = []
+    for job, spec in yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"].items():
+        for step in spec.get("steps", []):
+            if not step.get("uses", "").lower().startswith("forge-ci/setup-soldr@"):
+                continue
+            # Remote writer selection and solo Clippy snapshots are separate policies.
+            for key, value in step.get("with", {}).items():
+                if key.lower() in ("cache", "build-cache", "target-cache", "cargo-registry-cache"):
+                    if str(value).lower() != "true":
+                        disabled.append((job, key, value))
+    assert not disabled, disabled
 
 
 def test_alternate_launchers_use_soldr_defaults() -> None:
@@ -100,6 +117,9 @@ def test_alternate_launchers_use_soldr_defaults() -> None:
         "NEXTEST_TEST_THREADS: 2",
         "CARGO_BUILD_JOBS=3",
         "SOLDR_JOBS=1",
+        "SOLDR_CACHE_ENABLED=0 soldr cargo test",
+        "soldr cargo test --config build.jobs=1",
+        '["soldr", "cargo", "test", "--config", "build.jobs = 1"]',
         "soldr --no-cache cargo test",
         '["soldr", "--no-cache", "cargo", "test"]',
         "RUSTFLAGS=-Zthreads=1",
@@ -118,6 +138,7 @@ def test_detect_soldr_override(source: str) -> None:
 
 
 def test_unrelated_cache_controls_and_caller_state_are_allowed() -> None:
+    assert not _has_override("soldr --no-cache-states cargo test")
     assert not _has_override("./lint --no-cache")
     assert not _has_override('assert os.environ["CARGO_BUILD_JOBS"] == "7"')
     assert not _has_override("SOLDR_ZCCACHE_MODE=copy")
