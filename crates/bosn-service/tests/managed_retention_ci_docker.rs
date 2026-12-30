@@ -6,7 +6,7 @@
 //! The machine engine claim is engine-wide, so this test refuses to run on an engine where one is
 //! already held. Run it against a throwaway engine (for example a privileged `docker:29.7.2`
 //! daemon as `$DOCKER_HOST`) with `XDG_STATE_HOME` pointing at a temporary directory:
-//! `soldr cargo test -j1 -p bosn-service --test integration --locked -- managed_retention_ci_docker:: --ignored --test-threads 1`
+//! `soldr cargo test -p bosn-service --test integration --locked -- managed_retention_ci_docker:: --ignored`
 //! It needs network access for the runner image.
 
 use crate::support::retention_docker::*;

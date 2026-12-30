@@ -158,7 +158,7 @@ uv run pyright
 PYTHON_BIN="$PWD/.venv/bin/python"
 PYTHON_LIB="$("$PYTHON_BIN" -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
 PYO3_PYTHON="$PYTHON_BIN" LD_LIBRARY_PATH="$PYTHON_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  soldr cargo test -j1 -p bosn-python --lib --locked --features embedded-python-tests
+  soldr cargo test -p bosn-python --lib --locked --features embedded-python-tests
 ```
 
 The wheel proof builds a platform wheel, then installs it into a clean virtual

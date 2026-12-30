@@ -822,8 +822,8 @@ CPUs); `[engine] cpus` overrides that ceiling.
 Runner slots are not a host CPU budget. Each admitted workflow can run several
 jobs, and each job can start parallel compilers or tests. Independent producers
 and state roots multiply that work. Budget overlapping producers together with
-their job fan-out and tool parallelism, using settings such as
-`CARGO_BUILD_JOBS` and `NEXTEST_TEST_THREADS`. For an 8-CPU engine, two overlapping
+their job fan-out and tool parallelism. Leave compiler and test concurrency
+to Soldr. For an 8-CPU engine, two overlapping
 jobs with four CPU-heavy compiler workers each already request its CPU capacity.
 Four runner slots do not provide a CPU budget for four unrestricted parallel builds.
 Include work outside Bosn when choosing the host's overall producer budget.
@@ -1014,7 +1014,9 @@ The newest 200 finished runs are kept; `runners prune-cache --older-than-secs N
 The Docker-backed tests are opt-in (`#[ignore]`):
 
 ```sh
-cargo test -p bosn-service --test ci_live --test ci_agent_live -- --ignored --test-threads 1
+# The leak check snapshots all Bosn resources on the Docker engine.
+soldr cargo test -p bosn-service --test integration -- ci_live:: --ignored --test-threads 1
+soldr cargo test -p bosn-service --test integration -- ci_agent_live:: --ignored
 ```
 
 They check four things:

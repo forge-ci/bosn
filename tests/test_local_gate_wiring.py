@@ -4,6 +4,7 @@ waits for the verify job."""
 
 from __future__ import annotations
 
+import re
 import shlex
 from pathlib import Path
 
@@ -53,6 +54,22 @@ def test_lint_never_runs_under_bosn() -> None:
     for name, task in bosn["task"].items():
         assert "lint" not in name, name
         assert not any(word in task["cmd"] for word in LINT_WORDS), name
+
+
+def test_soldr_manages_task_and_ci_parallelism_and_caching() -> None:
+    tasks = tomllib.loads((ROOT / "bosn.toml").read_text(encoding="utf-8"))["task"]
+    assert "soldr cargo test -p bosn-engine --test native_process" in tasks["daemon-test"]["cmd"]
+    commands = {name: task["cmd"] for name, task in tasks.items()}
+    commands["ci"] = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    override = re.compile(
+        r"\b(?:NEXTEST_TEST_THREADS|RUST_TEST_THREADS|CARGO_BUILD_JOBS)\b"
+        r"|\bsoldr\s+[^&;|]*?(?<!\S)(?:--jobs\b|-j\d*\b|--test-threads\b|--no-cache\b)"
+        r"|-Z\s*threads\b"
+    )
+    for name, command in commands.items():
+        for line in command.splitlines():
+            if not line.lstrip().startswith("#"):
+                assert not override.search(line), (name, line)
 
 
 def test_the_push_attests_validation_without_test_execution() -> None:
