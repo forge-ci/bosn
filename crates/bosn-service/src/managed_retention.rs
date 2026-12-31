@@ -301,7 +301,7 @@ fn observe_owned(
         &mut unreadable,
     );
     networks::observe(engine, options, authority, &mut artifacts, &mut unreadable);
-    observe_images(
+    images::observe(
         engine,
         options,
         bosn_core::LABEL_KIND,
@@ -463,62 +463,6 @@ fn observe_volumes(
         }
     }
     df
-}
-
-/// Observe every Bosn-labeled image.
-///
-/// An image any container was created from is still in use, so it is held. `bosn-setup:*`
-/// images are content-addressed by tag, so an unreferenced one is rebuilt rather than lost.
-fn observe_images(
-    engine: &DockerEngine,
-    options: RunOptions,
-    probe: &str,
-    authority: &authority::Authority,
-    artifacts: &mut Vec<bosn_core::ObservedArtifact>,
-    unreadable: &mut Vec<String>,
-) {
-    // #545: Bosn-built setup and manifest images carry no labels; they are found by their
-    // `bosn-setup` tag and proven by this registry's record of building them.
-    let Some(ids) = labeled_union(
-        &[probe, images::BUILT_REFERENCE_PROBE],
-        |probe| images::image_ids(engine, probe, options),
-        "docker image ls",
-        unreadable,
-    ) else {
-        return;
-    };
-    for chunk in ids.chunks(INSPECT_CHUNK) {
-        let Some(entries) = parse_inspect::<ImageDetail>(
-            engine.inspect_images(chunk, options),
-            "docker image inspect",
-            unreadable,
-        ) else {
-            continue;
-        };
-        for entry in entries {
-            // An image with no parseable creation time contributes no age gate, so observing it
-            // could only ever produce an `AgeUnknown` hold. Skipping it keeps the report honest
-            // instead of listing an object the policy can never act on.
-            let Some(age) = entry.created_age(now_seconds()) else {
-                continue;
-            };
-            let proven = authority.prove_image(
-                &entry.id,
-                &entry.repo_tags,
-                entry.labels(),
-                age,
-                !image_is_unused(engine, &entry.id, options),
-            );
-            artifacts.push(bosn_core::ObservedArtifact {
-                id: entry.id.clone(),
-                kind: ResourceKind::Image,
-                labels: proven.labels,
-                signals: signals(proven.in_use),
-                bytes: entry.size_bytes(),
-                age_seconds: Some(proven.age),
-            });
-        }
-    }
 }
 
 /// An observation's liveness signal. Only `in_use` is ever set here: every kind's dangling and
@@ -937,41 +881,6 @@ impl VolumeDetail {
     }
 }
 
-#[derive(Debug, serde::Deserialize)]
-struct ImageDetail {
-    #[serde(rename = "Id")]
-    id: String,
-    #[serde(rename = "Created")]
-    created: String,
-    #[serde(rename = "Size", default)]
-    size: Option<i128>,
-    #[serde(rename = "Config", default)]
-    config: Option<LabelledConfig>,
-    #[serde(rename = "RepoTags", default, deserialize_with = "null_as_empty_vec")]
-    repo_tags: Vec<String>,
-}
-
-fn null_as_empty_vec<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::<Vec<String>>::deserialize(deserializer)?.unwrap_or_default())
-}
-
-impl ImageDetail {
-    fn labels(&self) -> std::collections::BTreeMap<String, String> {
-        self.config
-            .as_ref()
-            .map(|config| config.labels.clone())
-            .unwrap_or_default()
-    }
-    fn created_age(&self, now: f64) -> Option<f64> {
-        parse_docker_time(&self.created).map(|created| (now - created).max(0.0))
-    }
-    fn size_bytes(&self) -> Option<i128> {
-        self.size
-    }
-}
 mod report;
 pub use report::{MaintenanceOutcome, maintenance_pass, maintenance_pass_with, report_pass};
 #[cfg(test)]
@@ -984,6 +893,7 @@ pub use catalog::{Release, labelled_registries, release_registry};
 mod idle;
 mod image_facts;
 mod images;
+use images::ImageDetail;
 mod merged_branches;
 mod networks;
 mod pressure;
