@@ -7,7 +7,8 @@ use super::{
 };
 use crate::ci::{CacheClass, CacheComponent, CacheUsage};
 
-#[cfg(test)]
+// Unix only: its fixtures come from `cache_usage_transport_tests`.
+#[cfg(all(test, unix))]
 mod durability_tests;
 mod footprint;
 #[cfg(test)]

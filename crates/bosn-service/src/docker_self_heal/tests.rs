@@ -2,7 +2,9 @@ use std::{fs, path::Path};
 
 use bosn_engine::{EngineEvent, MissingBridgeError};
 
-use super::daemon::{RootlessProcess, is_pid_alive, stop_process_sync, write_state_atomic};
+use super::daemon::write_state_atomic;
+#[cfg(unix)]
+use super::daemon::{RootlessProcess, is_pid_alive, stop_process_sync};
 use super::*;
 
 #[cfg(unix)]
