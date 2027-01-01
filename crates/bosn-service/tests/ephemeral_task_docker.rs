@@ -114,3 +114,51 @@ fn live_docker_keep_true_preserves_the_running_stack_container() {
     assert_eq!(first, stack.containers());
     assert_eq!(first.len(), 1);
 }
+
+/// #957: an image `VOLUME` the stack does not mount. A kept container is refused
+/// before it exists, with a manifest line that works when pasted; an ephemeral
+/// task still runs, and its anonymous volume goes with its container.
+#[test]
+#[ignore = "requires a local Docker daemon and the pinned Alpine image"]
+fn live_docker_image_volumes_are_declared_or_die_with_the_task() {
+    const DECLARATION: &str = r#"data = { scope = "stack", destination = "/opt/data" }"#;
+    let kept = stack_manifest(
+        &test_unique_suffix(),
+        &[("probe", "grep ' /opt/data ' /proc/self/mountinfo")],
+    );
+    let stack = StackWorkspace::new(&kept);
+    std::fs::write(
+        stack.workspace.join("live.Dockerfile"),
+        format!("FROM {PINNED_ALPINE}\nRUN mkdir -p /opt/data\nVOLUME /opt/data\n"),
+    )
+    .expect("write live.Dockerfile");
+
+    let refused = stack.bosn_run("probe").output().expect("run bosn run");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(!refused.status.success(), "{text}");
+    assert!(text.contains(DECLARATION), "{text}");
+    assert!(stack.containers().is_empty(), "nothing was created");
+
+    let write = |manifest: &str| {
+        std::fs::write(stack.workspace.join("bosn.toml"), manifest).expect("write bosn.toml");
+    };
+    write(&kept.replace("keep = true", "keep = false"));
+    let mount = stack.run_task("probe");
+    let volume = mount
+        .split(['/', ' '])
+        .find(|part| part.len() == 64 && part.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or_else(|| panic!("no anonymous volume in: {mount}"));
+    let left = docker_capture(&stack.engine, ["volume", "inspect", volume]);
+    assert!(!left.ok(), "anonymous volume {volume} was leaked");
+
+    write(&kept.replace(
+        "[stack.live.volumes]\n",
+        &format!("[stack.live.volumes]\n{DECLARATION}\n"),
+    ));
+    stack.run_task("probe");
+    assert_eq!(stack.containers().len(), 1);
+}

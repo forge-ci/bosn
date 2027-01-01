@@ -105,7 +105,7 @@ pub(crate) async fn apply_setup_gc_candidate(
         return Err(Error::Protocol("setup gc candidate is still running"));
     }
     let removed = engine
-        .with_args(["container", "rm", &candidate.name])
+        .with_args(["container", "rm", "--volumes", &candidate.name])
         .capture_async(RunOptions::bounded(
             SETUP_GC_ENGINE_DEADLINE,
             SETUP_GC_ENGINE_OUTPUT,

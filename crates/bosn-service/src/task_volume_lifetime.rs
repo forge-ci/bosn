@@ -82,16 +82,7 @@ pub(super) async fn remove(
     engine: &DockerEngine,
     container: &TaskContainer,
 ) -> Result<bosn_engine::CommandResult, String> {
-    control(
-        engine,
-        vec![
-            "container".into(),
-            "rm".into(),
-            "--force".into(),
-            container.id.clone(),
-        ],
-    )
-    .await
+    control(engine, removal_argv(container.id.clone(), true)).await
 }
 
 pub(super) async fn remove_all(
