@@ -4,16 +4,13 @@ name: CI
 run-name: ${{ inputs.tier == 'full' && inputs.commit_sha && format('CI full {0}', inputs.commit_sha) || github.event.pull_request.title || github.event.head_commit.message || 'CI' }}
 
 on:
-  # Main pushes run the full tier (ci/select_ci_tier.py), as does the nightly
-  # schedule below: the queue proves the cheap linux tier that lands, and the
-  # expensive lanes (native wheels, Darwin, widget, Full CI coverage) are
-  # reached here instead of only by a hand `tier=full` dispatch. Pushes also
-  # feed the cache writers (`cache-writer`/`cache-writer-linux` below): their
-  # saves gate on refs/heads/main, and PR runs never save remotely.
+  # Main pushes run the minimal tier (GEN-047: no product build) and feed the
+  # `cache-writer` below, whose save gates on refs/heads/main; PR runs never
+  # save remotely.
   push:
     branches: [main]
-  # Nightly full tier: push and schedule select tier=full (ci/select_ci_tier.py),
-  # so the expensive lanes run without a hand dispatch. PRs stay minimal/linux.
+  # Nightly full tier (ci/select_ci_tier.py): native wheels, Darwin, the Linux
+  # docker lane, widget and Full CI coverage run without a hand dispatch.
   schedule:
     - cron: "17 7 * * *"
   pull_request:
@@ -178,13 +175,11 @@ jobs:
           --manual-sha "$MANUAL_SHA" --github-sha "$GITHUB_SHA"
           --output "$GITHUB_OUTPUT" --act "${ACT:-}"
 
-  # GEN-021/GEN-022 (forge-ci/ci.yml#432): these two push-only writers are the
-  # single remote savers of the base zccache family and the linux-gate suffix
-  # (validation lanes never save remotely): build-only, no gate signal, never
-  # a required check. The base family warms
-  # the rust lane's test compile and the lint job's Clippy; the suffix family warms the
-  # dev-profile PyO3 wheel `./install` builds. Content-keyed zccache needs the
-  # compile, not the lint verdict or the test execution.
+  # GEN-021/GEN-022 (forge-ci/ci.yml#432): this push-only writer is the single
+  # remote saver of the base zccache family (validation lanes never save it):
+  # build-only, no gate signal, never a required check. The family warms the
+  # rust lane's test compile and the lint job's Clippy. Content-keyed zccache
+  # needs the compile, not the lint verdict or the test execution.
   cache-writer:
     name: Cache writer (base zccache family)
     needs: [verify, select-tier]
@@ -220,50 +215,11 @@ jobs:
         run: |
           PYO3_PYTHON="$(command -v python)" soldr cargo test --workspace --all-targets --locked --features bosn-python/embedded-python-tests --no-run
 
-  cache-writer-linux:
-    name: Cache writer (linux-gate suffix)
-    needs: [verify, select-tier]
-    if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_cache_writer }}
-    runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 45
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').candidate_sha || github.sha }}
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-      - name: Docker engine version
-        run: docker version
-      - name: Set up Soldr (linux-gate suffix)
-        uses: forge-ci/setup-soldr@v0
-        with:
-          verdicts: "off"
-          cache: true
-          # Fork the restored Rust foundation so wheel units can be saved too.
-          cache-key-suffix: linux-gate
-          job-status: ${{ job.status }}
-          save-cache: auto
-          # This job is push-only and push only fires for branches: [main].
-          save-cache-remote: auto
-          cargo-registry-cache: true
-          # Restore dependency build outputs, including vendored OpenSSL C
-          # artifacts, before building the checked-out dev wheel (#727).
-          prebuild-deps: soldr-cook
-          prebuild-deps-flags: --profile dev --package bosn-python -- --features wheel
-      # ./install is the linux lane's compile surface (dev-profile PyO3 wheel
-      # via `uv sync`); ./test below it is execution, which is validation and
-      # stays with the queue.
-      - name: Build the dev-profile wheel without testing
-        run: ./install
-
   rust:
     name: Rust workspace (locked tests)
     needs: [verify, select-tier]
     # GATE-019: tests are never attested at ./push, so this always runs on
-    # PRs (on the pool for same-repository PRs). Main pushes and the nightly schedule run it too (full tier).
+    # PRs (on the pool for same-repository PRs). Main pushes and the nightly schedule run it too.
     # Its remote cache save moved to the push-only `cache-writer` job.
     # !cancelled(): also runs (hosted) when the pool selector was skipped
     # (routing off) or failed; verify must still have passed.
@@ -486,8 +442,9 @@ jobs:
           cache-key-suffix: linux-gate
           job-status: ${{ job.status }}
           save-cache: auto
-          # Push-only `cache-writer-linux` owns remote saves for linux-gate (CMP-06).
-          save-cache-remote: "false"
+          # This lane is linux-gate's only user, so it saves the suffix itself:
+          # `auto` saves from refs/heads/main only (the nightly schedule).
+          save-cache-remote: auto
           # Automatic key under act only, as in the rust job (#503, #756).
           cargo-registry-cache: true
           # Restore dependency build outputs, including vendored OpenSSL C
@@ -780,7 +737,7 @@ jobs:
   ci-summary:
     name: CI summary
     if: ${{ always() }}
-    needs: [cancel-superseded, verify, ci-pre, select-tier, cache-writer, cache-writer-linux, lint, cross-check, rust, linux, native-wheel, darwin-cross-wheel, widget, full-coverage, ci-queue-timing]
+    needs: [cancel-superseded, verify, ci-pre, select-tier, cache-writer, lint, cross-check, rust, linux, native-wheel, darwin-cross-wheel, widget, full-coverage, ci-queue-timing]
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
@@ -816,7 +773,7 @@ jobs:
   # non-cancelling `cache-janitor` group, so one sweep runs at a time.
   queue-cache-janitor:
     name: End-of-queue cache janitor
-    needs: [cancel-superseded, verify, ci-pre, select-tier, cache-writer, cache-writer-linux, lint, cross-check, rust, linux, native-wheel, darwin-cross-wheel, widget, full-coverage, ci-queue-timing, ci-summary]
+    needs: [cancel-superseded, verify, ci-pre, select-tier, cache-writer, lint, cross-check, rust, linux, native-wheel, darwin-cross-wheel, widget, full-coverage, ci-queue-timing, ci-summary]
     if: ${{ always() && needs.select-tier.result == 'success' && fromJSON(needs.select-tier.outputs.plan).run_queue_janitor }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5

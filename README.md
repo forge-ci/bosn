@@ -179,8 +179,8 @@ lane inputs can reuse a recorded pass; compiler units are cached across runs.
 
 PR verification refuses missing or stale proof. A trusted, attested PR can
 skip the mapped policy and Rust jobs, with audit sampling retained. Explicit
-On GitHub a PR builds no product, whatever its labels; main pushes, the nightly
-schedule and release validation retain their remote checks.
+On GitHub a PR builds no product, whatever its labels; main pushes retain their
+remote lint and tests, and the nightly schedule and release validation build it.
 
 If the gate rejects an old Bosn before submitting a run, check `bosn --version`
 and the executable selected by `command -v bosn`. The gate requires at least

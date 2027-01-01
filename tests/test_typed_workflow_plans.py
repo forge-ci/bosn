@@ -55,8 +55,8 @@ def test_ci_plan_dataclass_matrix_and_candidate_sha_resolution() -> None:
     assert decoded["candidate_sha"] == SHA_PR
 
     push_plan = select_ci_tier.build_plan("push", {}, github_sha=SHA_HEAD, widget_selected=False)
-    assert push_plan.tier is select_ci_tier.CiTier.FULL
-    assert push_plan.run_full is True
+    assert push_plan.tier is select_ci_tier.CiTier.MINIMAL
+    assert push_plan.run_product_builds is False
     assert push_plan.run_cross_check is False
     assert push_plan.run_cache_writer is True
     assert push_plan.is_pull_request is False
