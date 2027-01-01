@@ -174,7 +174,8 @@ mcp_servers:
 
 This initial surface offers `bosn_status`, the fixed read-only `bosn_doctor`, `bosn_job_status`,
 `bosn_job_logs`, `bosn_job_cancel`, the read-only `bosn_setup_plan`, and
-`bosn_setup_prepare`, `bosn_setup_ensure`, and `bosn_setup_task`. It also
+`bosn_setup_prepare`, `bosn_setup_ensure`, and `bosn_setup_task`. `bosn_pull` submits one
+daemon-owned `bosn pull`. It also
 offers explicitly-confirmed registry-only `bosn_setup_done`: it marks one
 canonical workspace's active `setup` uses done and never contacts Docker or
 removes resources. The

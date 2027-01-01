@@ -110,6 +110,20 @@ bosn daemon serve --state-dir "$HOME/.local/state/bosn" --runner-slots 8 --runne
 well as its queues. It is read-only and advisory: an empty registry does not
 mean an idle host. See [capacity observations](docs/capacity.md).
 
+## Pulling an image
+
+`bosn pull IMAGE[:TAG|@DIGEST]` does what `docker pull` does, through the daemon, and Bosn then
+owns the image: it is removed 30 days after its last use once no container uses it. An image
+that was already on the machine is reported as `preexisting` and never removed.
+
+```bash
+bosn pull alpine:3.20            # progress on stderr, the image id and digest on stdout
+bosn pull alpine:3.20 --json
+```
+
+Ctrl-C cancels the pull. Registry sign-in is the daemon user's own `docker login`. See
+[images from `bosn pull`](docs/rust-managed-retention.md#images-from-bosn-pull).
+
 ## MCP / Hermes
 
 Run `bosn mcp` over stdio. A typical Hermes registration is:

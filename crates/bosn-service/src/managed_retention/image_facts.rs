@@ -30,10 +30,7 @@ pub(super) fn observe(
         let Some(age) = entry.created_age(super::now_seconds()) else {
             continue;
         };
-        if authority
-            .prove_image(&entry.id, &entry.repo_tags, entry.labels(), age, false)
-            .in_use
-        {
+        if authority.prove_image(entry, age, false).in_use {
             continue;
         }
         if let Ok(ids) = engine.container_ids_using_image(&image.id, options) {

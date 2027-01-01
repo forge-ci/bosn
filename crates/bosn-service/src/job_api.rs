@@ -122,6 +122,7 @@ pub(crate) enum SetupJobKind {
     ManifestConverge,
     ManifestAppTask,
     Compose,
+    ImagePull,
 }
 
 impl SetupJobKind {
@@ -136,6 +137,7 @@ impl SetupJobKind {
             Self::ManifestConverge => "manifest converge",
             Self::ManifestAppTask => "manifest app task",
             Self::Compose => "compose",
+            Self::ImagePull => "image pull",
         }
     }
 }
@@ -207,6 +209,7 @@ pub(crate) enum SetupJobRequest {
     ManifestConverge(ManifestConvergeJobRequest),
     ManifestAppTask(ManifestAppTaskJobRequest),
     Compose(ComposeJobRequest),
+    ImagePull(ImagePullRequest),
 }
 
 impl SetupJobRequest {
@@ -220,6 +223,7 @@ impl SetupJobRequest {
             Self::ManifestConverge(_) => SetupJobKind::ManifestConverge,
             Self::ManifestAppTask(_) => SetupJobKind::ManifestAppTask,
             Self::Compose(_) => SetupJobKind::Compose,
+            Self::ImagePull(_) => SetupJobKind::ImagePull,
         }
     }
 
@@ -234,6 +238,7 @@ impl SetupJobRequest {
             Self::ManifestConverge(_) => "manifest-converge",
             Self::ManifestAppTask(request) => &request.task_name,
             Self::Compose(request) => request.log_name(),
+            Self::ImagePull(_) => "image-pull",
         }
     }
 
@@ -253,6 +258,13 @@ impl SetupJobRequest {
 pub(crate) enum FollowedRequest {
     Task(ManifestAppTaskJobRequest),
     Compose(ComposeJobRequest),
+    ImagePull(ImagePullRequest),
+}
+
+impl From<ImagePullRequest> for FollowedRequest {
+    fn from(request: ImagePullRequest) -> Self {
+        Self::ImagePull(request)
+    }
 }
 
 impl From<ComposeJobRequest> for FollowedRequest {

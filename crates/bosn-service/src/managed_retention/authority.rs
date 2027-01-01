@@ -5,7 +5,7 @@ use std::path::Path;
 
 use bosn_core::ResourceKind;
 
-use super::{catalog, now_seconds, registered::RegisteredOwnership};
+use super::{ImageDetail, catalog, now_seconds, registered::RegisteredOwnership};
 
 /// This registry, its records, and the abandoned registries any daemon may reclaim for.
 pub(super) struct Authority {
@@ -49,26 +49,40 @@ impl Authority {
         &self.abandoned
     }
 
-    /// [`Self::prove`] for an image, which a Bosn-built tag and its registry record can also prove.
-    pub(super) fn prove_image(
-        &self,
-        id: &str,
-        tags: &[String],
-        labels: BTreeMap<String, String>,
-        age: f64,
-        in_use: bool,
-    ) -> Proven {
-        match self
-            .ownership
+    /// Ids of the images `bosn pull` recorded, proven or not.
+    pub(super) fn pulled_images(&self) -> BTreeSet<String> {
+        self.ownership
             .as_ref()
-            .and_then(|ownership| ownership.normalize_image(id, tags, &labels, now_seconds()))
-        {
+            .map(RegisteredOwnership::pulled_images)
+            .unwrap_or_default()
+    }
+
+    /// The references to remove an image by when `bosn pull` brought it in and nobody has touched
+    /// it since; none for any other image.
+    pub(super) fn pulled_references(&self, image: &ImageDetail) -> Vec<String> {
+        self.ownership
+            .as_ref()
+            .and_then(|ownership| ownership.normalize_pulled(image, now_seconds()))
+            .map(|_| image.removable_references())
+            .unwrap_or_default()
+    }
+
+    /// [`Self::prove`] for an image, which its registry record can also prove: together with a
+    /// Bosn-built tag, or with the state `bosn pull` left it in.
+    pub(super) fn prove_image(&self, image: &ImageDetail, age: f64, in_use: bool) -> Proven {
+        let labels = image.labels();
+        match self.ownership.as_ref().and_then(|ownership| {
+            let now = now_seconds();
+            ownership
+                .normalize_image(&image.id, &image.repo_tags, &labels, now)
+                .or_else(|| ownership.normalize_pulled(image, now))
+        }) {
             Some(proof) => Proven {
                 labels: proof.labels,
                 age: age.min(proof.idle_seconds),
                 in_use: in_use || proof.protected,
             },
-            None => self.prove(ResourceKind::Image, id, labels, age, in_use),
+            None => self.prove(ResourceKind::Image, &image.id, labels, age, in_use),
         }
     }
 

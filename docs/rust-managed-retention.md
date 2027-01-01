@@ -252,6 +252,7 @@ What a machine running the daemon is expected to converge to without manual Dock
 | Idle owned volumes over the budget | once unmounted, unpinned owned volumes inside their 14-day gate exceed 64 GiB, the oldest idle for at least 1 h are removed until the rest fit | managed pass (`idle_volume_budget`, `idle_volume_floor`) |
 | Disk pressure (#658, 2026-10-16) | when the filesystem under Docker's data root has less than 15% or less than 100 GiB free, the idle volume budget is 0 (every idle owned volume past the 1 h floor goes) and the stopped-container gate drops from 6 h to 1 h; an unmeasurable root (Docker Desktop VM, remote engine) is no pressure, logged once | maintenance pass (`DiskSpace`, `RetentionPolicy::for_disk`) |
 | Bosn-built setup / manifest image (`bosn-setup:<sha256>`) | removed 30 days after last use once no container uses it | managed pass (`image_ttl`), proven by its registry record |
+| Image brought in by `bosn pull` (#955) | removed 30 days after last use once no container uses it, while it is exactly as Bosn left it | managed pass (`image_ttl`), proven by its registry record; see "Images from `bosn pull`" |
 | Shared CI engine (Linux) | retired after `[engine] idle_retire_secs` (default 600) with no run | CI shared engine (#547) |
 | Per-run act storage volume | removed with its engine; proven absent | CI run cleanup |
 | Objects of a deleted `--state-dir` | reclaimed by the machine daemon under the same gates | machine catalog |
@@ -261,11 +262,39 @@ Not bounded by retention, by design:
 - **Pinned objects**: a manifest volume declared `retention = "pinned"` (every macOS guest's
   `storage` volume is), the shared `bosn-ci-cache-v1` cache (bounded by its own cache budget,
   `bosn ci cache`), and anything carrying an explicit `pinned` label.
-- **Pulled images** (`[app] image = ...`): a public image may be shared with the operator's own
-  work, so it is never proven owned and never removed. Built images are.
+- **Images pulled for a stack** (`[app] image = ...`): a public image may be shared with the
+  operator's own work, so it is never proven owned and never removed. Built images are, and so
+  is an image `bosn pull` itself brought to the machine.
 - **Running containers that are not the keepalive** (a declared app command, a running macOS
   guest). They are in use; `bosn scan` lists them with their uptime.
 - **Foreign registries** that predate the machine catalog: see "Abandoned state directories".
+
+### Images from `bosn pull`
+
+`bosn pull IMAGE[:TAG|@DIGEST]` runs `docker image pull` in the daemon. An existing image cannot
+be given a label, so its owner is a registry record, written only when this daemon brought the
+image to the machine. The command reports which case applied:
+
+- `owned`: the image id was absent before the pull, and the pulled name is the only one it has.
+  Names added by later `bosn pull`s count as Bosn's too.
+- `preexisting`: the image was already here, under any name, or someone else has touched it
+  since Bosn pulled it. No record is kept, and no policy, flag or ceiling removes it.
+
+The record holds a fingerprint of the state Bosn left the image in: its tags, its digests, the
+time a tag last moved, and its layer directories where Docker's storage driver reports them. A
+`docker tag`, `docker pull` or removal and re-pull by anyone else changes it, and the image is
+then no longer Bosn's. Eviction uses `docker rmi` without `-f`, after the usual re-check.
+
+Limits:
+
+- Registry sign-in is the Docker configuration of the user the daemon runs as.
+- A `docker pull` of the same image that runs during `bosn pull` cannot be told from ours.
+- Using an owned image through `docker run` leaves no trace once its container is gone. Tag it,
+  or `docker pull` it, to keep it.
+- On Docker's older storage drivers the tag time may not cover pulls, so an up-to-date
+  `docker pull` of an owned image may not release it there.
+- An image whose record was lost (a daemon killed between the pull and the record, a deleted
+  state directory) is held forever, as is an image that carries no creation time.
 
 **Cold-rebuild cost.** Every reclaimed object is reproducible: the next `setup ensure` rebuilds a
 removed `bosn-setup:` image and recreates its container, and a removed unpinned volume starts

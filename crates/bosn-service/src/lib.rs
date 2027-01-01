@@ -92,6 +92,8 @@ pub mod github_proxy;
 pub mod github_relay;
 mod handoff;
 mod host_probe;
+mod image_pull;
+pub use image_pull::{ImageOwnership, ImagePullReceipt, ImagePullRequest, ImageReference};
 mod secure_random;
 #[cfg(test)]
 mod secure_random_tests;

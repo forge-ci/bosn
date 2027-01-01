@@ -2,6 +2,29 @@
 
 use super::*;
 
+pub(crate) fn image_pull_request(
+    arguments: &serde_json::Map<String, Value>,
+) -> Result<ImagePullRequest, ToolFailure> {
+    only_arguments(arguments, &["image", "deadline_ms", "output_limit"])?;
+    let reference = arguments
+        .get("image")
+        .and_then(Value::as_str)
+        .and_then(|image| ImageReference::parse(image).ok())
+        .ok_or(ToolFailure::Invalid("image must be IMAGE[:TAG|@DIGEST]"))?;
+    let deadline = required_bounded_u64(
+        arguments,
+        "deadline_ms",
+        crate::MANIFEST_MAX_DEADLINE.as_millis() as u64,
+    )?;
+    let output_limit =
+        required_bounded_u64(arguments, "output_limit", crate::MANIFEST_MAX_OUTPUT as u64)?;
+    Ok(ImagePullRequest {
+        reference,
+        deadline: std::time::Duration::from_millis(deadline),
+        output_limit: output_limit as usize,
+    })
+}
+
 pub(crate) fn compose_plan_request(
     arguments: &serde_json::Map<String, Value>,
 ) -> Result<String, ToolFailure> {

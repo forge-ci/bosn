@@ -25,7 +25,9 @@ containers over ad-hoc `docker run` commands when the project has a `bosn.toml`.
    output, and exits with the task's status. `bosn run --stack NAME` only ensures.
 4. Native Bosn has no ad-hoc command or interactive shell: declare a `[task.NAME]`
    for anything you need to run in the stack.
-5. Preserve bosn's exit code. Do not replace it with a raw Docker fallback: that bypasses
+5. Fetch a prebuilt image with `bosn pull IMAGE` rather than `docker pull`, so an image Bosn
+   brought in is evicted once idle. One that was already present stays untouched.
+6. Preserve bosn's exit code. Do not replace it with a raw Docker fallback: that bypasses
    its labels, registry, leases, and cache lifecycle.
 
 ## Create a test workflow

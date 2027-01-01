@@ -61,6 +61,12 @@ to `docker compose`, and never pass Compose text to Docker. Objects are found by
 daemon start sweeps (`attached`) or keeps (`detached`) a container. Protocol 6 adds operation
 41 and request tag 35. See [compose-projects.md](../compose-projects.md).
 
+## `bosn pull` (#955)
+
+Operation 42 reuses existing request fields, so it did not bump the protocol; the client turns an
+older daemon's "unknown operation" into an upgrade message. The job's last log line is the JSON
+receipt. See [rust-managed-retention.md](../rust-managed-retention.md).
+
 ## Async daemon waits & one daemon supervisor (#669)
 
 - Daemon IPC, startup readiness, handoff, job following, and CI following wait on the async

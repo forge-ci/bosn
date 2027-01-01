@@ -37,6 +37,18 @@ impl RegistryActor {
             .map_err(|_| Error::ActorClosed)?;
         wait.await.map_err(|_| Error::ActorClosed)?
     }
+    /// Read or change the images `bosn pull` owns; a change returns nothing.
+    pub(crate) async fn pulled_images(
+        &self,
+        command: image_pull::records::Command,
+    ) -> Result<Vec<Resource>, Error> {
+        let (reply, wait) = async_engine::oneshot_channel();
+        self.sender
+            .send(DbCommand::PulledImages { command, reply })
+            .await
+            .map_err(|_| Error::ActorClosed)?;
+        wait.await.map_err(|_| Error::ActorClosed)?
+    }
     pub(crate) async fn begin_setup_app_task_session(
         &self,
         job_id: u64,
@@ -710,6 +722,10 @@ pub(crate) enum DbCommand {
     ManifestVolumes {
         command: manifest_volume_registry::Command,
         reply: async_engine::OneshotSender<Result<manifest_volume_registry::Reply, Error>>,
+    },
+    PulledImages {
+        command: image_pull::records::Command,
+        reply: async_engine::OneshotSender<Result<Vec<Resource>, Error>>,
     },
     RecordSetupAdoption {
         execution: Box<SetupEnsureExecution>,

@@ -137,6 +137,12 @@ pub(crate) fn tools_list() -> Value {
                 "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
             },
             {
+                "name": "bosn_pull",
+                "description": "Submit one bounded daemon-owned pull of a prebuilt image, in place of `docker pull`. Returns promptly with a durable job ID; poll the existing job tools, whose last log line is a JSON receipt with the image id, resolved digest and ownership. Bosn owns, and later evicts when idle, only an image it brought to this machine; one that was already present is reported preexisting and never evicted. Registry sign-in is the Docker configuration of the daemon's user.",
+                "inputSchema": image_pull_schema(),
+                "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true}
+            },
+            {
                 "name": "bosn_setup_task",
                 "description": "Submit one bounded daemon-owned setup plan, image-preparation, and declared-task job. Returns promptly with a durable job ID; poll the existing job tools for outcome and logs. It accepts only a named task declared in the setup document, never task commands or engine controls.",
                 "inputSchema": setup_task_schema(),
@@ -233,6 +239,14 @@ pub(crate) fn manifest_app_task_schema() -> Value {
         "manifest":{"type":"string","minLength":1,"maxLength":4096,"description":"Safe relative TOML path beneath workspace; URLs and absolute paths are refused."},
         "stack":{"type":"string","minLength":1,"maxLength":128},
         "task_name":{"type":"string","minLength":1,"maxLength":64,"description":"A declared task belonging to the selected stack."},
+        "deadline_ms":{"type":"integer","minimum":1,"maximum":14400000},
+        "output_limit":{"type":"integer","minimum":1,"maximum":67108864}
+    }})
+}
+
+pub(crate) fn image_pull_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["image","deadline_ms","output_limit"],"properties":{
+        "image":{"type":"string","minLength":1,"maxLength":512,"description":"IMAGE[:TAG|@DIGEST]; a bare name means latest."},
         "deadline_ms":{"type":"integer","minimum":1,"maximum":14400000},
         "output_limit":{"type":"integer","minimum":1,"maximum":67108864}
     }})

@@ -210,8 +210,8 @@ fn retention_with_backing_disk(
             )
             .and_then(|recheck| match recheck {
                 Recheck::Gone => Ok(None),
-                Recheck::Reclaimable(measured) => {
-                    remove_owned(engine, candidate).map(|removed| removed.then_some(measured))
+                Recheck::Reclaimable { bytes, pulled } => {
+                    remove_owned(engine, candidate, &pulled).map(|removed| removed.then_some(bytes))
                 }
             });
             match outcome {
@@ -301,7 +301,7 @@ fn observe_owned(
         &mut unreadable,
     );
     networks::observe(engine, options, authority, &mut artifacts, &mut unreadable);
-    observe_images(
+    images::observe(
         engine,
         options,
         bosn_core::LABEL_KIND,
@@ -465,62 +465,6 @@ fn observe_volumes(
     df
 }
 
-/// Observe every Bosn-labeled image.
-///
-/// An image any container was created from is still in use, so it is held. `bosn-setup:*`
-/// images are content-addressed by tag, so an unreferenced one is rebuilt rather than lost.
-fn observe_images(
-    engine: &DockerEngine,
-    options: RunOptions,
-    probe: &str,
-    authority: &authority::Authority,
-    artifacts: &mut Vec<bosn_core::ObservedArtifact>,
-    unreadable: &mut Vec<String>,
-) {
-    // #545: Bosn-built setup and manifest images carry no labels; they are found by their
-    // `bosn-setup` tag and proven by this registry's record of building them.
-    let Some(ids) = labeled_union(
-        &[probe, images::BUILT_REFERENCE_PROBE],
-        |probe| images::image_ids(engine, probe, options),
-        "docker image ls",
-        unreadable,
-    ) else {
-        return;
-    };
-    for chunk in ids.chunks(INSPECT_CHUNK) {
-        let Some(entries) = parse_inspect::<ImageDetail>(
-            engine.inspect_images(chunk, options),
-            "docker image inspect",
-            unreadable,
-        ) else {
-            continue;
-        };
-        for entry in entries {
-            // An image with no parseable creation time contributes no age gate, so observing it
-            // could only ever produce an `AgeUnknown` hold. Skipping it keeps the report honest
-            // instead of listing an object the policy can never act on.
-            let Some(age) = entry.created_age(now_seconds()) else {
-                continue;
-            };
-            let proven = authority.prove_image(
-                &entry.id,
-                &entry.repo_tags,
-                entry.labels(),
-                age,
-                !image_is_unused(engine, &entry.id, options),
-            );
-            artifacts.push(bosn_core::ObservedArtifact {
-                id: entry.id.clone(),
-                kind: ResourceKind::Image,
-                labels: proven.labels,
-                signals: signals(proven.in_use),
-                bytes: entry.size_bytes(),
-                age_seconds: Some(proven.age),
-            });
-        }
-    }
-}
-
 /// An observation's liveness signal. Only `in_use` is ever set here: every kind's dangling and
 /// anonymous flags belong to the unmanaged census, which reaches different conclusions.
 fn signals(in_use: bool) -> bosn_core::Signals {
@@ -535,8 +479,13 @@ fn signals(in_use: bool) -> bosn_core::Signals {
 enum Recheck {
     /// The object no longer exists.
     Gone,
-    /// Still reclaimable, with the size this read measured (if the engine reported one).
-    Reclaimable(Option<i128>),
+    /// Still reclaimable.
+    Reclaimable {
+        /// The size this read measured, if the engine reported one.
+        bytes: Option<i128>,
+        /// The references of a proven pulled image.
+        pulled: Vec<String>,
+    },
 }
 
 /// Recheck a candidate and return its fresh size or absence.
@@ -549,7 +498,7 @@ fn revalidate(
 ) -> Result<Recheck, String> {
     let options = RunOptions::bounded(RETENTION_READ_DEADLINE, RETENTION_OUTPUT_LIMIT);
     let authority = authority::Authority::load(state_dir, false);
-    let mut tags = None;
+    let mut image = None;
     let (name, labels, age, in_use, bytes) = match candidate.kind {
         ResourceKind::Container => {
             let probe = vec![candidate.id.clone()];
@@ -598,10 +547,10 @@ fn revalidate(
                 return Ok(Recheck::Gone);
             };
             let in_use = !image_is_unused(engine, &entry.id, options);
-            tags = Some(entry.repo_tags.clone());
+            let entry = image.insert(entry);
             (
                 entry.id.clone(),
-                entry.labels(),
+                BTreeMap::new(),
                 entry.created_age(now_seconds()),
                 in_use,
                 entry.size_bytes(),
@@ -620,8 +569,8 @@ fn revalidate(
             candidate.id
         ));
     };
-    let proven = match &tags {
-        Some(tags) => authority.prove_image(&name, tags, labels, age, in_use),
+    let proven = match &image {
+        Some(image) => authority.prove_image(image, age, in_use),
         None => authority.prove(candidate.kind, &name, labels, age, in_use),
     };
     let fresh = bosn_core::ObservedArtifact {
@@ -636,7 +585,10 @@ fn revalidate(
         return Err(format!("{} workspace safety changed", candidate.id));
     }
     match classify_managed(&fresh, our_registry, policy.recheck_gates()).hold {
-        None => Ok(Recheck::Reclaimable(bytes)),
+        None => Ok(Recheck::Reclaimable {
+            bytes,
+            pulled: image.map_or_else(Vec::new, |image| authority.pulled_references(&image)),
+        }),
         Some(reason) => Err(format!(
             "{} {} is no longer reclaimable: {}",
             candidate.kind.as_str(),
@@ -651,7 +603,11 @@ fn revalidate(
 /// A volume's identity *is* its name, since Docker exposes no separate volume id; the name is
 /// what was proven by the label read and what is passed here. Nothing is removed by tag.
 /// `Ok(true)` when this call removed the object, `Ok(false)` when Docker reports it already gone.
-fn remove_owned(engine: &DockerEngine, candidate: &RetentionVerdict) -> Result<bool, String> {
+fn remove_owned(
+    engine: &DockerEngine,
+    candidate: &RetentionVerdict,
+    pulled: &[String],
+) -> Result<bool, String> {
     let options = RunOptions::bounded(RETENTION_REMOVAL_DEADLINE, RETENTION_REMOVAL_OUTPUT_LIMIT);
     let argv: Vec<std::borrow::Cow<'_, str>> = match candidate.kind {
         // No `-f`: a container can start between the re-check and this call, and forcing it
@@ -661,7 +617,7 @@ fn remove_owned(engine: &DockerEngine, candidate: &RetentionVerdict) -> Result<b
         ResourceKind::Container => vec!["rm".into(), candidate.id.as_str().into()],
         ResourceKind::Volume => vec!["volume".into(), "rm".into(), candidate.id.as_str().into()],
         ResourceKind::Network => vec!["network".into(), "rm".into(), candidate.id.as_str().into()],
-        ResourceKind::Image => images::removal_argv(engine, &candidate.id),
+        ResourceKind::Image => images::removal_argv(engine, &candidate.id, pulled),
         _ => return Err("unsupported kind for removal".to_owned()),
     };
     let argv: Vec<&str> = argv.iter().map(AsRef::as_ref).collect();
@@ -937,41 +893,6 @@ impl VolumeDetail {
     }
 }
 
-#[derive(Debug, serde::Deserialize)]
-struct ImageDetail {
-    #[serde(rename = "Id")]
-    id: String,
-    #[serde(rename = "Created")]
-    created: String,
-    #[serde(rename = "Size", default)]
-    size: Option<i128>,
-    #[serde(rename = "Config", default)]
-    config: Option<LabelledConfig>,
-    #[serde(rename = "RepoTags", default, deserialize_with = "null_as_empty_vec")]
-    repo_tags: Vec<String>,
-}
-
-fn null_as_empty_vec<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::<Vec<String>>::deserialize(deserializer)?.unwrap_or_default())
-}
-
-impl ImageDetail {
-    fn labels(&self) -> std::collections::BTreeMap<String, String> {
-        self.config
-            .as_ref()
-            .map(|config| config.labels.clone())
-            .unwrap_or_default()
-    }
-    fn created_age(&self, now: f64) -> Option<f64> {
-        parse_docker_time(&self.created).map(|created| (now - created).max(0.0))
-    }
-    fn size_bytes(&self) -> Option<i128> {
-        self.size
-    }
-}
 mod report;
 pub use report::{MaintenanceOutcome, maintenance_pass, maintenance_pass_with, report_pass};
 #[cfg(test)]
@@ -984,6 +905,7 @@ pub use catalog::{Release, labelled_registries, release_registry};
 mod idle;
 mod image_facts;
 mod images;
+pub(crate) use images::ImageDetail;
 mod merged_branches;
 mod networks;
 mod pressure;

@@ -353,6 +353,7 @@ pub(crate) fn admit_followed(
     match request {
         FollowedRequest::Task(request) => admit_manifest_task(jobs, requests, request),
         FollowedRequest::Compose(request) => compose_project::admit(jobs, requests, request),
+        FollowedRequest::ImagePull(request) => image_pull::admit(jobs, requests, request),
     }
 }
 

@@ -91,6 +91,12 @@ cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-service --lib -
 stack = "test"
 cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-engine --test native_process --locked --features native-test-helper && soldr cargo test -p bosn-service --test integration --locked -- daemon_cli && PYO3_PYTHON=$(command -v python3) soldr cargo test -p bosn-python --lib --locked --features embedded-python-tests"
 
+# `bosn pull`, its ownership records and the retention that reads them (#955);
+# reuses the isolated test stack.
+[task.pull-test]
+stack = "test"
+cmd = "soldr toolchain ensure --json && soldr cargo test -p bosn-service --lib --bins --locked -- image_pull pull:: managed_retention mcp:: protocol_ an_image"
+
 # Compose planning and the multi-service project path (#931); reuses the
 # isolated test stack.
 [task.compose-test]
