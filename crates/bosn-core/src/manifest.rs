@@ -7,9 +7,12 @@ use crate::{Retention, Scope};
 mod compose_task;
 mod cpu;
 mod modes;
+mod ports;
+mod task_secrets;
 pub use compose_task::ComposeTask;
 pub use cpu::CpuRequest;
 pub use modes::{MountMode, OverlayUpper, VolumeMode};
+pub use ports::{PortProtocol, StackPort};
 
 const RESERVED_PREFIX: &str = "/bosn/";
 const RESERVED_HEARTBEAT: &str = "/bosn-daemon/heartbeat";
@@ -67,6 +70,8 @@ pub struct Stack {
     /// `default_target_volume = false` opts out of the synthesized
     /// `target` build-output volume under the source mount (#666).
     pub default_target_volume: bool,
+    /// Host ports published by the stack's long-lived container (#956).
+    pub ports: Vec<StackPort>,
 }
 /// One cache mapping for a task's sibling containers; see `JobCache` docs in
 /// `docs/runners.md`.
@@ -240,7 +245,7 @@ pub fn parse_manifest_toml(source: &str, roots: ManifestRoots) -> Result<Manifes
             ],
             &format!("task.{name}"),
         )?;
-        let secrets = parse_task_secrets(body, name)?;
+        let secrets = task_secrets::parse(body, name)?;
         let github_api_proxy = match optional_string(body, "github_api", &format!("task.{name}"))? {
             None => false,
             Some(mode) if mode == "proxy" => true,
@@ -320,6 +325,7 @@ fn parse_stack(
             "acknowledge_macos_license",
             "job_caches",
             "default_target_volume",
+            "ports",
         ],
         &where_,
     )?;
@@ -380,6 +386,7 @@ fn parse_stack(
     }
     let is_guest = kind.is_some();
     Ok(Stack {
+        ports: ports::parse(name, body.get("ports"), is_guest)?,
         name: name.into(),
         dockerfile,
         image,
@@ -391,11 +398,7 @@ fn parse_stack(
         env,
         workdir,
         kind,
-        guest: if is_guest {
-            Some(guest.unwrap_or_default())
-        } else {
-            None
-        },
+        guest: is_guest.then(|| guest.unwrap_or_default()),
         acknowledge_macos_license,
         job_caches,
         default_target_volume: optional_bool(body, "default_target_volume", &where_)?
@@ -935,40 +938,6 @@ fn optional_bool(
                 .ok_or_else(|| ManifestError(format!("[{where_}] must be a boolean")))
         })
         .transpose()
-}
-fn parse_task_secrets(
-    body: &toml::map::Map<String, toml::Value>,
-    task: &str,
-) -> Result<Vec<String>, ManifestError> {
-    let Some(raw) = body.get("secrets") else {
-        return Ok(Vec::new());
-    };
-    let items = raw
-        .as_array()
-        .ok_or_else(|| ManifestError(format!("[task.{task}] `secrets` must be an array")))?;
-    let mut names = Vec::new();
-    for item in items {
-        let name = item.as_str().ok_or_else(|| {
-            ManifestError(format!("[task.{task}] `secrets` entries must be strings"))
-        })?;
-        if !MANIFEST_TASK_SECRETS
-            .iter()
-            .any(|(known, _)| *known == name)
-        {
-            return err(format!(
-                "[task.{task}] declares unknown secret {name:?}; known secrets: {:?}",
-                MANIFEST_TASK_SECRETS
-                    .iter()
-                    .map(|(known, _)| *known)
-                    .collect::<Vec<_>>()
-            ));
-        }
-        if names.iter().any(|seen| seen == name) {
-            return err(format!("[task.{task}] declares secret {name:?} twice"));
-        }
-        names.push(name.to_owned());
-    }
-    Ok(names)
 }
 fn reject_unknown(
     t: &toml::map::Map<String, toml::Value>,

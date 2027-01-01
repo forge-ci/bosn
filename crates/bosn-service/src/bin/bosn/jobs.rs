@@ -247,6 +247,9 @@ fn format_task_details(out: &mut String, job: &Value) {
             if let Some(name) = task.waiting_on {
                 let _ = writeln!(out, "       waiting on container: {name}");
             }
+            for port in task.published_ports {
+                let _ = writeln!(out, "       port: {port}");
+            }
             if !task.args.is_empty() {
                 let _ = writeln!(out, "       args: {:?}", task.args);
             }
@@ -279,6 +282,8 @@ fn truncate(value: &str, width: usize) -> String {
 struct JobArguments {
     #[serde(default)]
     waiting_on: Option<String>,
+    #[serde(default)]
+    published_ports: Vec<bosn_service::PublishedPort>,
     #[serde(default)]
     args: Vec<String>,
 }

@@ -203,6 +203,7 @@ fn setup_ensure_execution(
     image_identity: &str,
 ) -> SetupEnsureExecution {
     SetupEnsureExecution {
+        published_ports: Vec::new(),
         receipt: format!("ensured {generation}"),
         resource: SetupEnsureResource {
             id: format!("setup-container:{generation}"),
@@ -230,6 +231,7 @@ fn manifest_ensure_execution(
     image_identity: &str,
 ) -> SetupEnsureExecution {
     SetupEnsureExecution {
+        published_ports: Vec::new(),
         receipt: format!("ensured manifest {stack} {generation}"),
         resource: SetupEnsureResource {
             id: format!("manifest-container:{stack}:{generation}"),
@@ -673,6 +675,7 @@ impl SetupEnsureExecutor for FakeSetupEnsureExecutor {
                 .await
                 .map_err(|_| "fake log consumer closed".to_owned())?;
             Ok(SetupEnsureExecution {
+                published_ports: Vec::new(),
                 receipt: "fake ensured container".into(),
                 resource: SetupEnsureResource {
                     id: "setup-container:fake".into(),
@@ -729,6 +732,7 @@ impl ManifestEnsureExecutor for FakeManifestEnsureExecutor {
                 .unwrap_or(&request.manifest)
                 .to_owned();
             Ok(SetupEnsureExecution {
+                published_ports: Vec::new(),
                 receipt: "fake manifest ensured".into(),
                 resource: SetupEnsureResource {
                     id: format!("manifest-container:{}:{generation}", request.stack),
@@ -830,6 +834,7 @@ fn pipeline_plan(workspace: &Path) -> SetupPlan {
         host_docker_socket: None,
         macos_guest: None,
         manifest_keepalive: false,
+        published_ports: Vec::new(),
     }
 }
 fn command_result(exit_code: i32, stdout: impl Into<Vec<u8>>) -> bosn_engine::CommandResult {

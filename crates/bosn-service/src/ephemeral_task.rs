@@ -380,9 +380,9 @@ async fn prepare_container(
     lifetime: &mut TaskLifetime,
 ) -> Result<SetupEnsureResult, TaskContainerError> {
     if keep {
-        return bosn_setup::ensure_setup_app(engine, setup)
+        return crate::published_ports::ensure_for_task(engine, setup, &request.stack, session)
             .await
-            .map_err(|e| e.to_string().into());
+            .map_err(Into::into);
     }
     let CoreSetupEnsureRequest {
         plan,

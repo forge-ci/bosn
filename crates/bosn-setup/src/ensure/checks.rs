@@ -872,12 +872,7 @@ pub(crate) fn verify_actual_configuration(
                 return Err(fail!());
             }
         }
-        if !host
-            .get("PortBindings")
-            .is_some_and(|v| v.is_null() || v.as_object().is_some_and(|m| m.is_empty()))
-        {
-            return Err(fail!());
-        }
+        ports::verify_bindings(host, &expected.ports)?;
     } else if let Some(guest) = &expected.macos_guest {
         if strings(host.get("CapAdd"))? != ["NET_ADMIN"]
             || !strings(host.get("CapDrop"))?.is_empty()

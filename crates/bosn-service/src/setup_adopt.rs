@@ -98,6 +98,7 @@ impl SetupAdoptExecutor for DockerSetupAdoptExecutor {
                 return Err("setup adoption result image does not match prepared image".into());
             }
             Ok(SetupEnsureExecution {
+                published_ports: Vec::new(),
                 receipt: format!(
                     "adopted {} as {}",
                     adopted.container_name, adopted.container_id
@@ -124,6 +125,25 @@ impl SetupAdoptExecutor for DockerSetupAdoptExecutor {
     }
 }
 
+/// Why the prepare-and-ensure pipeline stopped. Only a taken host port is worth another attempt.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SetupPipelineError {
+    #[error("{0}")]
+    Stopped(String),
+    #[error("{0}")]
+    Ensure(bosn_setup::SetupEnsureError),
+}
+impl From<String> for SetupPipelineError {
+    fn from(error: String) -> Self {
+        Self::Stopped(error)
+    }
+}
+impl From<&str> for SetupPipelineError {
+    fn from(error: &str) -> Self {
+        Self::Stopped(error.into())
+    }
+}
+
 /// Execute already-planned app preparation and ensure under one absolute
 /// deadline and one aggregate output budget. This generic helper preserves
 /// the finite core engine commands for deterministic no-Docker tests.
@@ -146,7 +166,7 @@ pub(crate) async fn execute_setup_ensure_pipeline<E: SetupImageEngine + SetupEns
     cancellation: &async_engine::CancellationToken,
     events: &async_engine::Sender<EngineEvent>,
     logs: &crate::raw_run_log::JobLogSink,
-) -> Result<PreparedSetupEnsure, String> {
+) -> Result<PreparedSetupEnsure, SetupPipelineError> {
     if cancellation.is_cancelled() {
         return Err("setup ensure cancelled".into());
     }
@@ -190,7 +210,7 @@ pub(crate) async fn execute_setup_ensure_pipeline<E: SetupImageEngine + SetupEns
         },
     )
     .await
-    .map_err(|error| error.to_string())?;
+    .map_err(SetupPipelineError::Ensure)?;
     Ok(PreparedSetupEnsure { prepared, ensured })
 }
 

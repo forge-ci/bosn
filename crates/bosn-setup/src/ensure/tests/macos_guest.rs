@@ -87,6 +87,7 @@ fn typed_macos_guest_emits_only_its_fixed_privileged_runtime_shape() {
         environment: BTreeMap::new(),
         workdir: None,
         manifest_keepalive: false,
+        ports: Vec::new(),
         command: Some("must-not-be-emitted".into()),
         labels: BTreeMap::new(),
         macos_guest: Box::new(Some(SetupEnsureMacosGuest {

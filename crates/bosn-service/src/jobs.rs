@@ -87,6 +87,8 @@ pub struct Job {
     pub state: JobState,
     pub error: Option<String>,
     pub waiting_on: Option<String>,
+    /// Live host ports of the stack containers this job ensured (#956).
+    pub published_ports: Vec<crate::PublishedPort>,
     pub log_start: u64,
     pub class: JobClass,
     /// Runner slot index while running (runner jobs only).
@@ -114,6 +116,7 @@ impl Job {
             state: self.state,
             error: self.error.clone(),
             waiting_on: self.waiting_on.clone(),
+            published_ports: self.published_ports.clone(),
             log_start: self.log_start,
             class: self.class,
             slot: self.slot,
@@ -262,6 +265,7 @@ impl Jobs {
                 state,
                 error: None,
                 waiting_on: None,
+                published_ports: Vec::new(),
                 log_start: 0,
                 class,
                 slot: None,
@@ -578,6 +582,15 @@ impl Jobs {
         if let Some(job) = self.jobs.get_mut(&id).filter(|job| !job.state.terminal()) {
             job.waiting_on = name;
             job.last_progress = Some(Instant::now());
+        }
+    }
+
+    /// Replace what the job reported for each stack named in `ports`.
+    pub(crate) fn published_ports(&mut self, id: u64, ports: Vec<crate::PublishedPort>) {
+        if let Some(job) = self.jobs.get_mut(&id) {
+            job.published_ports
+                .retain(|old| ports.iter().all(|new| new.stack != old.stack));
+            job.published_ports.extend(ports);
         }
     }
 

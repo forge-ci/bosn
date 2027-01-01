@@ -189,7 +189,7 @@ impl SetupEnsureExecutor for DockerSetupEnsureExecutor {
                         forwarder
                             .await
                             .map_err(|_| "setup log forwarder stopped".to_owned())??;
-                        result
+                        result.map_err(|error| error.to_string())
                     }
                 })
                 .await?;
@@ -202,6 +202,7 @@ impl SetupEnsureExecutor for DockerSetupEnsureExecutor {
                 return Err("setup ensure result image does not match prepared image".into());
             }
             Ok(SetupEnsureExecution {
+                published_ports: Vec::new(),
                 receipt: format!(
                     "ensured {} as {}",
                     ensured.container_name, ensured.container_id

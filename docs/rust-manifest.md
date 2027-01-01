@@ -78,6 +78,33 @@ args = false
 Non-empty arguments require daemon protocol 3 or newer; stop an older daemon
 and retry with the updated Bosn executable.
 
+## Published ports (#956)
+
+`[stack.X] ports` publishes container ports to the host, like `docker run -p`:
+
+```toml
+[stack.web]
+image = "node@sha256:<64 lowercase hex>"
+ports = [
+    "8080:8080",         # 127.0.0.1:8080 on the host
+    "9229",              # a free 127.0.0.1 port that Docker picks
+    "0.0.0.0:3000:3000", # every interface, only because it says so
+    "5353:53/udp",
+]
+
+[task.serve]
+stack = "web"
+cmd = "./serve --bind 0.0.0.0:8080"
+keep = true
+```
+
+Each entry is a string, `[[ADDRESS:]HOST:]CONTAINER[/tcp|/udp]`, parsed eagerly into
+`StackPort`. Without an address the port binds to `127.0.0.1`, so only this machine reaches it.
+An IPv6 address goes in brackets: `"[::1]:8080:80"`. Ranges, duplicates, two entries for one host
+port and more than 64 entries are errors, and so are ports on a `macos-x64-guest` stack, which has
+`ssh_port` and `web_port`. How ports behave at run time is in
+[rust-manifest-runtime.md](rust-manifest-runtime.md#published-ports).
+
 ## Task CPU requests
 
 `[task.X] cpus` accepts a positive finite number or `"auto"`, parsed eagerly

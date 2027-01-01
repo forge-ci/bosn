@@ -1,5 +1,8 @@
 //! Seed only newly created stack volumes; source selection is pure.
-use crate::setup_adopt::{PreparedSetupEnsure, SetupEnsurePipeline, execute_setup_ensure_pipeline};
+use crate::published_ports::{Next, PortHandover, next_attempt};
+use crate::setup_adopt::{
+    PreparedSetupEnsure, SetupEnsurePipeline, SetupPipelineError, execute_setup_ensure_pipeline,
+};
 use crate::{ManifestVolumeResource, RegistryActor};
 use bosn_core::{ResourceKind, Scope};
 use bosn_engine::{DockerEngine, EngineEvent};
@@ -68,6 +71,7 @@ pub(crate) struct SeedContext<'a> {
 impl SeedContext<'_> {
     pub async fn execute(
         &self,
+        stack: &str,
         modes: &std::collections::BTreeMap<String, bosn_core::manifest::VolumeMode>,
         pipeline: &SetupEnsurePipeline<'_>,
         cancellation: &async_engine::CancellationToken,
@@ -85,7 +89,7 @@ impl SeedContext<'_> {
         .await
         .map_err(|e| e.to_string())?;
         self.seed(pipeline.deadline, cancellation).await?;
-        self.guarded_pipeline(pipeline, cancellation, events, logs)
+        self.guarded_pipeline(stack, pipeline, cancellation, events, logs)
             .await
     }
     pub(crate) async fn seed(
@@ -165,6 +169,7 @@ impl SeedContext<'_> {
     }
     async fn guarded_pipeline(
         &self,
+        stack: &str,
         pipeline: &SetupEnsurePipeline<'_>,
         cancellation: &async_engine::CancellationToken,
         events: &async_engine::Sender<EngineEvent>,
@@ -179,7 +184,35 @@ impl SeedContext<'_> {
             prepare_output: pipeline.prepare_output,
             ensure_output: pipeline.ensure_output,
         };
-        execute_setup_ensure_pipeline(self.engine, &guarded, cancellation, events, logs).await
+        let handover = PortHandover {
+            engine: self.engine,
+            registry: self.registry,
+            workspace: &plan.workspace_root,
+            stack,
+        };
+        let mut attempts = 0;
+        loop {
+            let error = match execute_setup_ensure_pipeline(
+                self.engine,
+                &guarded,
+                cancellation,
+                events,
+                logs,
+            )
+            .await
+            {
+                Ok(ensured) => return Ok(ensured),
+                Err(SetupPipelineError::Stopped(error)) => return Err(error),
+                Err(SetupPipelineError::Ensure(error)) => error,
+            };
+            match next_attempt(&handover, &mut attempts, error).await {
+                Next::Retry(line) => logs
+                    .send(line)
+                    .await
+                    .map_err(|_| "manifest log consumer closed".to_owned())?,
+                Next::Fail(message) => return Err(message),
+            }
+        }
     }
 }
 pub(super) const ENSURE_FLOOR: std::time::Duration = std::time::Duration::from_secs(60);

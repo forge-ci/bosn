@@ -144,6 +144,7 @@ fn plan(workspace: &Path) -> SetupPlan {
         host_docker_socket: None,
         macos_guest: None,
         manifest_keepalive: false,
+        published_ports: Vec::new(),
     }
 }
 

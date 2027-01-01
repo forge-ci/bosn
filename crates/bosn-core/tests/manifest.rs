@@ -381,3 +381,66 @@ fn a_task_can_name_a_compose_service_instead_of_a_stack() {
         assert!(error.contains(expected), "{body}: {error}");
     }
 }
+
+fn ports(list: &str) -> Result<Vec<String>, String> {
+    parse_manifest_toml(&format!("[stack.a]\nimage='x'\nports={list}"), roots())
+        .map_err(|error| error.to_string())
+        .map(|manifest| {
+            manifest.stacks["a"]
+                .ports
+                .iter()
+                .map(bosn_core::manifest::StackPort::docker_value)
+                .collect()
+        })
+}
+
+#[test]
+fn stack_ports_bind_loopback_unless_an_address_is_given() {
+    assert_eq!(
+        ports("['8080:80', '90', '127.0.0.1::91', '0.0.0.0:53:53/udp', '[::1]:92:92']").unwrap(),
+        [
+            "127.0.0.1:8080:80/tcp",
+            "127.0.0.1::90/tcp",
+            "127.0.0.1::91/tcp",
+            "0.0.0.0:53:53/udp",
+            "[::1]:92:92/tcp",
+        ]
+    );
+    assert!(ports("[]").unwrap().is_empty());
+    // One container port may be reachable at two addresses, and tcp and udp do not collide.
+    assert!(ports("['8080:80', '8081:80', '8080:80/udp', '80', '80/udp']").is_ok());
+}
+
+#[test]
+fn stack_ports_refuse_what_they_cannot_represent() {
+    for (list, expected) in [
+        ("'8080:80'", "must be an array of strings"),
+        ("[8080]", "must be an array of strings"),
+        ("['']", "is not [[address:]host:]container"),
+        ("['0:80']", "is not [[address:]host:]container"),
+        ("['70000']", "is not [[address:]host:]container"),
+        ("[':80']", "is not [[address:]host:]container"),
+        ("['localhost:80:80']", "is not [[address:]host:]container"),
+        ("['80/sctp']", "is not [[address:]host:]container"),
+        ("['1:2:3:4']", "is not [[address:]host:]container"),
+        ("['8000-8001:80-81']", "is a range"),
+        ("['8000-8001:80']", "is a range"),
+        ("['8080:80', '8080:81']", "both use host port 8080/tcp"),
+        (
+            "['8080:80', '0.0.0.0:8080:80']",
+            "both use host port 8080/tcp",
+        ),
+        ("['80', '127.0.0.1::80']", "declared twice"),
+    ] {
+        let error = ports(list).unwrap_err();
+        assert!(error.contains("[stack.a]"), "{list}: {error}");
+        assert!(error.contains(expected), "{list}: {error}");
+    }
+    let many: Vec<String> = (1..=65).map(|port| format!("'{port}'")).collect();
+    let error = ports(&format!("[{}]", many.join(","))).unwrap_err();
+    assert!(error.contains("at most 64"), "{error}");
+
+    let guest = "[stack.g]\nimage='x'\nkind='macos-x64-guest'\nacknowledge_macos_license=true\nports=['80']";
+    let error = parse_manifest_toml(guest, roots()).unwrap_err().to_string();
+    assert!(error.contains("ssh_port"), "{error}");
+}

@@ -19,7 +19,7 @@ the working tree.
 ```text
 bosn run --task NAME [--stack NAME] [--manifest PATH] [--state-dir STATE_DIR]
          [--deadline-ms 1..=14400000] [--output-limit 1..=67108864] [--no-ensure] [--detach] [--clean[=all]] [--wait] [-- ARGS...]
-bosn run --stack NAME [--manifest PATH] [--state-dir STATE_DIR] [...]
+bosn run --stack NAME [--manifest PATH] [--state-dir STATE_DIR] [...] [--json]
 ```
 
 | Input | Default |
@@ -267,6 +267,51 @@ daemon restart. Any copy failure fails the task before its command starts.
 Temporary upper volumes are removed; a named upper is left as-is and may contain
 a partial refresh. The next run overwrites matching host files again.
 
+## Published ports
+
+`[stack.NAME] ports` ([syntax](rust-manifest.md#published-ports-956)) publishes ports of the
+stack's one long-lived container: the one `bosn run --stack`, `manifest ensure`,
+`manifest converge` and `keep = true` tasks use. An ordinary task gets its own container per run.
+Those run side by side and would fight over a fixed host port, so they publish nothing, and the
+task log says so. Run a server as a `keep = true` task.
+
+The server must listen on `0.0.0.0` inside the container, not on its loopback. A server in a
+task's foreground ends with the task, at its deadline of at most four hours. To keep one for
+longer, start it in the background (`setsid ./serve >/tmp/serve.log 2>&1 &`): it then lives as
+long as the container.
+
+**Finding the host port.** Every ensure logs what Docker bound,
+`[ports] web: 127.0.0.1:49153 -> 9229/tcp`. For programs:
+
+```text
+$ bosn run --stack web --json
+{"published_ports":[{"container_port":9229,"host_ip":"127.0.0.1","host_port":49153,"protocol":"tcp","stack":"web"}],"stack":"web"}
+```
+
+That command changes nothing when the container already runs. `bosn job status --json`,
+`bosn jobs --json`, the `bosn_job_status` MCP tool and Python's `JobStatus.published_ports` carry
+the same records for the ensure or `keep = true` job. Docker picks a new free port each time the
+container starts, so read it again after a restart, or use a fixed port.
+
+**Changing ports.** Docker fixes ports when it creates a container, so a changed list makes a new
+runtime generation and a new container, and processes running in the old one do not move. Adding
+`ports` to one stack does not touch stacks without them. Reuse also checks that the container
+publishes exactly the declared ports.
+
+**A taken port.** The ensure fails and names the port and, when it is a container, the holder:
+`host port 127.0.0.1:8080 (container port 8080/tcp) is already in use (held by container NAME)`.
+The container that could not start is removed. If the holder is this stack's own previous
+container, Bosn stops it and carries on, but not while a task or lease uses it; then the error
+says so. Nothing else is ever stopped.
+
+Two checkouts of one manifest are two stacks, so a fixed port works in only one at a time.
+Use an entry without a host port (`"9229"`) when both must run.
+
+**From another container.** A `127.0.0.1` port is not reachable from other containers. With Docker
+Desktop they can use `host.docker.internal`. On Linux, publish on the bridge gateway, for example
+`"172.17.0.1:8080:8080"`, which also keeps the port off the network. Shared networks and container
+names as host names are Compose features; see [compose-projects.md](compose-projects.md).
+
 ## Warm stack volumes across worktrees
 
 Seeding is **opt-in**, with a boolean `seed = true` on a stack-scoped volume.
@@ -332,6 +377,7 @@ improvement is claimed without measurement.
 | `workdir` | Linux: supported only when its normalized absolute container path is covered by a declared workspace bind; it is translated to the typed workspace-relative form and inherited by declared `manifest app-task` exec. Guest: a normalized absolute VM path is supported only for typed SSH app tasks and is safely shell-quoted before the declared command. |
 | `[task.NAME] secrets` | Supported for the one name `github_token`, injected per exec as `GITHUB_TOKEN` from daemon state; see [task-secrets.md](task-secrets.md). |
 | `[task.NAME] github_api` | Only `"proxy"`: a per-run, loopback, read-only GitHub API proxy is injected as `GITHUB_API_URL`; the credential stays in the daemon. See [github-api-proxy.md](github-api-proxy.md). |
+| `[stack.NAME] ports` (#956) | Supported on Linux stacks for the long-lived container; bound to `127.0.0.1` unless an address is given. See [Published ports](#published-ports). |
 | image tags or unpinned image references | Refused |
 | generic `run`, shell, arbitrary Docker arguments | Not exposed |
 | all-stack orchestration | Supported by `manifest converge`: every declared stack in lexical order, one at a time, with per-stack durable records and partial-success semantics. The TOML model has no dependencies/root selector; dependency spellings fail closed rather than being guessed. |

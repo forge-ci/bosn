@@ -48,8 +48,8 @@ mod ensure;
 pub use ensure::{
     LABEL_MANAGED as SETUP_MANAGED_LABEL, SetupEnsureCommand, SetupEnsureEngine, SetupEnsureError,
     SetupEnsureMacosGuest, SetupEnsureMount, SetupEnsureObservedContainer, SetupEnsureRequest,
-    SetupEnsureResponse, SetupEnsureResult, SetupEnsureTmpfs, adopt_setup_app, ensure_setup_app,
-    prepare_task_container, setup_container_name, verify_setup_observation,
+    SetupEnsureResponse, SetupEnsureResult, SetupEnsureTmpfs, SetupPortFailure, adopt_setup_app,
+    ensure_setup_app, prepare_task_container, setup_container_name, verify_setup_observation,
 };
 
 mod shell;

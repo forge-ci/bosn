@@ -17,6 +17,8 @@ pub struct JobStatus {
     pub id: u64,
     pub state: String,
     pub error: Option<String>,
+    /// Live host ports of the stack containers the job ensured (#956).
+    pub published_ports: Vec<PublishedPort>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JobLogRecord {

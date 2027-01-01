@@ -959,10 +959,10 @@ const PROTOCOL_SURFACE: [&str; 7] = [
 // #724: protocol 3 adds request tag 32 (task args). Protocol 2 requests omit it;
 // non-empty args require protocol 3. #885 adds optional tag 33 (clean), requiring protocol 4.
 // #666 adds tag 34 (wait), protocol 5/4, reply 74. #307 changes HTTP SSE schema only, not this wire.
-// #931 adds operation 41 and tag 35 (compose_action), protocol 6/5. #945 wire.rs refactor: no bump.
+// #931 adds operation 41 and tag 35 (compose_action), protocol 6/5. #945, #956 (additive reply tag 75): no bump.
 const PROTOCOL_FINGERPRINT: (u32, &str) = (
     DAEMON_PROTOCOL,
-    "a8d4e02259095424a1734e092629062190e686ff2ace325e896f5a14c808575b",
+    "a0f827b01f461663f2aa6704ff9466ba832a8ebc5ddb611bc8a6e472e15e39d5",
 );
 
 #[test]

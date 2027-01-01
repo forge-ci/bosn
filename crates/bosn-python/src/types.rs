@@ -58,6 +58,34 @@ impl From<ServiceDoctorReport> for DoctorReport {
     }
 }
 
+/// One live host port of a manifest stack's container.
+#[derive(Clone, Debug)]
+#[pyclass(module = "bosn._native", frozen, skip_from_py_object)]
+pub struct PublishedPort {
+    #[pyo3(get)]
+    pub(crate) stack: String,
+    #[pyo3(get)]
+    pub(crate) host_ip: String,
+    #[pyo3(get)]
+    pub(crate) host_port: u32,
+    #[pyo3(get)]
+    pub(crate) container_port: u32,
+    #[pyo3(get)]
+    pub(crate) protocol: String,
+}
+
+impl From<bosn_service::PublishedPort> for PublishedPort {
+    fn from(value: bosn_service::PublishedPort) -> Self {
+        Self {
+            stack: value.stack,
+            host_ip: value.host_ip,
+            host_port: value.host_port,
+            container_port: value.container_port,
+            protocol: value.protocol,
+        }
+    }
+}
+
 /// Immutable typed status for a daemon job.
 #[derive(Debug)]
 #[pyclass(module = "bosn._native", frozen)]
@@ -68,6 +96,9 @@ pub struct JobStatus {
     pub(crate) state: String,
     #[pyo3(get)]
     pub(crate) error: Option<String>,
+    /// Live host ports of the stack containers the job ensured.
+    #[pyo3(get)]
+    pub(crate) published_ports: Vec<PublishedPort>,
 }
 
 impl From<ServiceJobStatus> for JobStatus {
@@ -76,6 +107,7 @@ impl From<ServiceJobStatus> for JobStatus {
             id: value.id,
             state: value.state,
             error: value.error.map(|message| redact_diagnostic(&message)),
+            published_ports: value.published_ports.into_iter().map(Into::into).collect(),
         }
     }
 }

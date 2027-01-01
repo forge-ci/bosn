@@ -190,6 +190,7 @@ impl SetupEnsureExecutor for FakeSetupEnsureExecutor {
                 async_engine::sleep(Duration::from_millis(10)).await;
             }
             Ok(SetupEnsureExecution {
+                published_ports: Vec::new(),
                 receipt: "fake setup ensured".into(),
                 resource: SetupEnsureResource {
                     id: "setup-container:python-test".into(),

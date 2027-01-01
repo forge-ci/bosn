@@ -448,6 +448,7 @@ pub(crate) async fn job_actor(
                     .is_ok_and(|job| job.state == jobs::JobState::Running)
                 {
                     let receipt = execution.receipt.clone();
+                    jobs.published_ports(id, execution.published_ports.clone());
                     registry
                         .record_manifest_ensure(id, execution, contract)
                         .await
@@ -474,6 +475,7 @@ pub(crate) async fn job_actor(
                     .job(id)
                     .is_ok_and(|job| job.state == jobs::JobState::Running)
                 {
+                    jobs.published_ports(id, execution.published_ports.clone());
                     registry
                         .record_manifest_ensure(id, execution, contract)
                         .await
@@ -492,6 +494,7 @@ pub(crate) async fn job_actor(
                     let _ = jobs.log(id, bounded_log_line(&line));
                 }
             }
+            JobCommand::PublishedPorts { id, ports } => jobs.published_ports(id, ports),
             JobCommand::WaitingOn { id, name } => jobs.waiting_on(id, name),
             JobCommand::Unfinished(reply) => {
                 let _ = reply.send(jobs.load().values().map(|(q, r)| q + r).sum());

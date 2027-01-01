@@ -807,6 +807,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Status>()?;
     module.add_class::<DoctorReport>()?;
     module.add_class::<JobStatus>()?;
+    module.add_class::<PublishedPort>()?;
     module.add_class::<JobLogRecord>()?;
     module.add_class::<JobLogPage>()?;
     module.add_class::<RegistryResource>()?;

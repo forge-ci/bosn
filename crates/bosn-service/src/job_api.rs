@@ -98,6 +98,11 @@ pub(crate) enum JobCommand {
         id: u64,
         name: Option<String>,
     },
+    /// The live host ports of the job's stack container (#956).
+    PublishedPorts {
+        id: u64,
+        ports: Vec<PublishedPort>,
+    },
     Completed {
         id: u64,
         kind: SetupJobKind,
@@ -490,6 +495,7 @@ pub(crate) fn jobs_view(jobs: &Jobs, runners: Option<&runners::Runners>) -> serd
                 "key": job.stack,
                 "args": job.args,
                 "waiting_on": job.waiting_on,
+                "published_ports": job.published_ports,
                 "submitted_ms": epoch_ms(Some(job.submitted_at)),
                 "started_ms": epoch_ms(job.started_at),
                 "finished_ms": epoch_ms(job.finished_at),

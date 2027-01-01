@@ -315,6 +315,7 @@ struct JobPayload {
     job_id: u64,
     state: String,
     error: Option<String>,
+    published_ports: Vec<crate::PublishedPort>,
 }
 
 pub(crate) fn job_json(job: JobStatus) -> Value {
@@ -322,6 +323,7 @@ pub(crate) fn job_json(job: JobStatus) -> Value {
         job_id: job.id,
         state: job.state,
         error: job.error,
+        published_ports: job.published_ports,
     })
 }
 

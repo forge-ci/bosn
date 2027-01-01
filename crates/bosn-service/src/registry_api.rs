@@ -287,6 +287,24 @@ impl RegistryActor {
             .map_err(|_| Error::ActorClosed)?;
         wait.await.map_err(|_| Error::ActorClosed)?
     }
+    pub(crate) async fn superseded_manifest_container(
+        &self,
+        workspace: String,
+        stack: String,
+        name: String,
+    ) -> Result<Option<bosn_registry::SupersededContainer>, Error> {
+        let (reply, wait) = async_engine::oneshot_channel();
+        self.sender
+            .send(DbCommand::SupersededManifestContainer {
+                workspace,
+                stack,
+                name,
+                reply,
+            })
+            .await
+            .map_err(|_| Error::ActorClosed)?;
+        wait.await.map_err(|_| Error::ActorClosed)?
+    }
     pub(crate) async fn setup_gc_candidate(
         &self,
         workspace: String,
@@ -661,6 +679,13 @@ pub(crate) enum DbCommand {
         reply: async_engine::OneshotSender<
             Result<Option<bosn_registry::ManifestVolumeGcCandidate>, Error>,
         >,
+    },
+    SupersededManifestContainer {
+        workspace: String,
+        stack: String,
+        name: String,
+        reply:
+            async_engine::OneshotSender<Result<Option<bosn_registry::SupersededContainer>, Error>>,
     },
     FinalizeManifestVolumeGc {
         workspace: String,

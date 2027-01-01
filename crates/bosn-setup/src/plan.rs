@@ -193,6 +193,9 @@ pub struct SetupPlan {
     /// A Linux manifest task host uses Bosn's fixed shell keepalive as PID 1.
     /// Setup documents and macOS guests retain their image entrypoint.
     pub manifest_keepalive: bool,
+    /// Host ports of a manifest stack's long-lived container (#956). Setup documents and macOS
+    /// guests leave this empty.
+    pub published_ports: Vec<bosn_core::manifest::StackPort>,
 }
 
 /// Planning stops before side effects outside Bosn-owned cache/asset state.
@@ -273,5 +276,6 @@ pub async fn plan_setup_with_transport<T: SetupRemoteTransport>(
         host_docker_socket: None,
         macos_guest: None,
         manifest_keepalive: false,
+        published_ports: Vec::new(),
     })
 }

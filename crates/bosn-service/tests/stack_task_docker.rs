@@ -57,16 +57,23 @@ impl StackWorkspace {
         this
     }
 
-    fn write_manifest(&mut self, manifest: &str) {
+    pub(super) fn write_manifest(&mut self, manifest: &str) {
         std::fs::write(self.workspace.join("bosn.toml"), manifest).expect("write bosn.toml");
     }
 
     pub(super) fn bosn_run(&self, task: &str) -> Command {
+        self.bosn_run_target(["--task", task])
+    }
+
+    /// `bosn run` against this workspace for one `--task NAME` or `--stack NAME`.
+    pub(super) fn bosn_run_target(&self, target: [&str; 2]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_bosn"));
         command
             .current_dir(&self.workspace)
             .env("XDG_STATE_HOME", self.state.join("xdg-state"))
-            .args(["run", "--task", task, "--state-dir"])
+            .arg("run")
+            .args(target)
+            .arg("--state-dir")
             .arg(&self.state);
         command
     }
@@ -117,7 +124,7 @@ impl StackWorkspace {
             .collect()
     }
 
-    fn running(&self, container: &str) -> bool {
+    pub(super) fn running(&self, container: &str) -> bool {
         let result = docker_capture(
             &self.engine,
             [

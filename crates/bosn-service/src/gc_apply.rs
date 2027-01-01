@@ -535,6 +535,30 @@ pub(crate) async fn stop_retired_stack_containers(
     Ok(stops)
 }
 
+/// Stop the container `candidate` names after proving its labels, and prove that it stopped.
+pub(crate) async fn stop_proven_container(
+    engine: &DockerEngine,
+    candidate: &bosn_registry::SetupGcCandidate,
+    stop_seconds: &str,
+    stop_deadline: Duration,
+) -> Result<(), Error> {
+    if inspect_setup_gc_container(engine, candidate).await? != Some(true) {
+        return Err(Error::Protocol("setup retired stop candidate changed"));
+    }
+    let stopped = engine
+        .with_args(["container", "stop", "--time", stop_seconds, &candidate.name])
+        .capture_async(RunOptions::bounded(stop_deadline, SETUP_GC_ENGINE_OUTPUT))
+        .await
+        .map_err(|_| Error::Protocol("setup retired stop failed"))?;
+    if !stopped.ok() {
+        return Err(Error::Protocol("setup retired stop failed"));
+    }
+    if inspect_setup_gc_container(engine, candidate).await? != Some(false) {
+        return Err(Error::Protocol("setup retired stop did not stop candidate"));
+    }
+    Ok(())
+}
+
 /// Recheck one retired candidate against the registry and Docker, then stop
 /// it; `None` when Docker no longer has it. The registry record is retained
 /// for GC.
@@ -564,13 +588,10 @@ async fn stop_retired_container(
         }
         Some(true) => {}
     }
-    // Recheck the exact identity after registry selection, then make the one
-    // permitted engine mutation. The short grace is product-fixed and stays
-    // inside the absolute engine deadline; no caller-controlled argv or
-    // timeout reaches this boundary.
-    if inspect_setup_gc_container(&engine, &candidate).await? != Some(true) {
-        return Err(Error::Protocol("setup retired stop candidate changed"));
-    }
+    // The stop rechecks the exact identity, then makes the one permitted
+    // engine mutation. The short grace is product-fixed and stays inside the
+    // absolute engine deadline; no caller-controlled argv or timeout reaches
+    // this boundary.
     // A macOS guest contains a live VM disk. Its typed create shape installs
     // a 120-second stop timeout so QEMU can flush; preserving that timeout
     // here prevents the explicit retired-stop operation from silently
@@ -580,17 +601,7 @@ async fn stop_retired_container(
     } else {
         ("1", SETUP_GC_ENGINE_DEADLINE)
     };
-    let stopped = engine
-        .with_args(["container", "stop", "--time", stop_seconds, &candidate.name])
-        .capture_async(RunOptions::bounded(stop_deadline, SETUP_GC_ENGINE_OUTPUT))
-        .await
-        .map_err(|_| Error::Protocol("setup retired stop failed"))?;
-    if !stopped.ok() {
-        return Err(Error::Protocol("setup retired stop failed"));
-    }
-    if inspect_setup_gc_container(&engine, &candidate).await? != Some(false) {
-        return Err(Error::Protocol("setup retired stop did not stop candidate"));
-    }
+    stop_proven_container(&engine, &candidate, stop_seconds, stop_deadline).await?;
     let recorded = actor
         .confirm_setup_retired_stopped(
             workspace,

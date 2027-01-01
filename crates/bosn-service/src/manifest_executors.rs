@@ -73,7 +73,7 @@ impl DockerManifestEnsureExecutor {
 async fn run_manifest_ensure_seed(
     executor: &DockerManifestEnsureExecutor,
     plan: &SetupPlan,
-    workspace: &Path,
+    (workspace, stack): (&Path, &str),
     deadline: &async_engine::Deadline,
     registry: &RegistryActor,
     volumes: &[ManifestVolumeResource],
@@ -108,7 +108,7 @@ async fn run_manifest_ensure_seed(
                 registry,
                 volumes,
             }
-            .execute(volume_modes, &pipeline, cancellation, &events, logs)
+            .execute(stack, volume_modes, &pipeline, cancellation, &events, logs)
             .await;
             drop(events);
             forwarder
@@ -165,7 +165,7 @@ impl ManifestEnsureExecutor for DockerManifestEnsureExecutor {
             let result = run_manifest_ensure_seed(
                 self,
                 &plan,
-                &request.workspace,
+                (&request.workspace, &request.stack),
                 &deadline,
                 registry,
                 &volumes,
@@ -179,7 +179,16 @@ impl ManifestEnsureExecutor for DockerManifestEnsureExecutor {
                 return Err("manifest ensure image receipt does not match ensured app".into());
             }
             let workspace = plan.workspace_root.to_string_lossy().into_owned();
+            let published_ports = crate::published_ports::observe_logged(
+                &self.engine,
+                &request.stack,
+                &result.ensured.container_name,
+                &plan.published_ports,
+                logs,
+            )
+            .await?;
             Ok(SetupEnsureExecution {
+                published_ports,
                 receipt: format!(
                     "ensured manifest {} {} as {}",
                     if is_guest { "guest" } else { "stack" },
@@ -513,6 +522,9 @@ impl ManifestAppTaskExecutor for DockerManifestAppTaskExecutor {
                 ))
                 .await
                 .map_err(|_| "manifest app task log consumer closed".to_owned())?;
+                if runtime.unpublished_ports {
+                    crate::published_ports::send_per_run_notice(&request.stack, logs).await?;
+                }
                 if cancellation.is_cancelled() || deadline.remaining().is_zero() {
                     return Err(
                         "manifest app task ended before exec; remote command was not started"

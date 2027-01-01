@@ -353,6 +353,7 @@ fn setup_ensure_registry_recording_is_atomic_when_image_identity_conflicts() {
     transaction.commit().unwrap();
 
     let execution = SetupEnsureExecution {
+        published_ports: Vec::new(),
         receipt: "ensured container".into(),
         resource: SetupEnsureResource {
             id: "setup-container:document".into(),
