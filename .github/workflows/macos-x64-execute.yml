@@ -105,7 +105,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.95.0
+          toolchain: nightly-2026-11-13
 
       # Same pinned Soldr contract as the CI darwin-cross-wheel lane.
       - name: Set up Soldr Darwin target
@@ -118,7 +118,7 @@ jobs:
         run: soldr prepare --target x86_64-apple-darwin --github-env "$GITHUB_ENV"
 
       - name: Install Rust standard library for Darwin target
-        run: soldr rustup target add x86_64-apple-darwin --toolchain 1.95.0
+        run: soldr rustup target add x86_64-apple-darwin --toolchain nightly-2026-11-13
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
