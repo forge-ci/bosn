@@ -102,6 +102,19 @@ debug = "line-tables-only"
 strip = "none"
 split-debuginfo = "off"
 
+# GEN-047 (forge-ci/ci.yml#799): every shipped wheel target. `soldr lint` runs
+# Clippy for each, which is the PR and merge-queue compile proof; the linked
+# wheels are built nightly and for release. bosn-python's `wheel` feature only
+# changes linking (pyo3 extension-module, vendored OpenSSL): no source is gated
+# on it, so the lint feature set compiles the same code.
+[workspace.metadata.soldr]
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+]
+
 [workspace.lints.clippy]
 cognitive_complexity = "warn"
 too_many_lines = "warn"

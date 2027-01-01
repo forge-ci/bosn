@@ -32,21 +32,26 @@ def test_ci_plan_dataclass_matrix_and_candidate_sha_resolution() -> None:
     pr_plan = select_ci_tier.build_plan(
         "pull_request", pr_payload, github_sha=SHA_HEAD, widget_selected=False
     )
+    replay = select_ci_tier.build_plan(
+        "pull_request", pr_payload, widget_selected=False, local_replay=True
+    )
+    assert replay.tier is select_ci_tier.CiTier.TEST and replay.run_product_builds
     assert bool(is_dataclass(pr_plan))
     assert pr_plan == select_ci_tier.CiPlan(
-        tier=select_ci_tier.CiTier.TEST,
-        run_tests=True,
+        tier=select_ci_tier.CiTier.MINIMAL,
+        run_tests=False,
         run_full=False,
-        run_cross_check=True,
+        run_cross_check=False,
         run_widget=False,
         run_cache_writer=False,
+        run_product_builds=False,
         is_pull_request=True,
         run_queue_janitor=False,
         candidate_sha=SHA_PR,
     )
     decoded = cast("dict[str, object]", json.loads(pr_plan.to_json()))
     assert set(decoded) == {f.name for f in fields(select_ci_tier.CiPlan)}
-    assert decoded["tier"] == "test"
+    assert decoded["tier"] == "minimal"
     assert decoded["candidate_sha"] == SHA_PR
 
     push_plan = select_ci_tier.build_plan("push", {}, github_sha=SHA_HEAD, widget_selected=False)

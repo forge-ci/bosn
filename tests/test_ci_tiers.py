@@ -1,7 +1,5 @@
 """The expensive CI lanes are selected only by explicit tier requests."""
 
-import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -15,101 +13,30 @@ ROOT = Path(__file__).resolve().parents[1]
 CI = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
 
 
-def test_expensive_jobs_require_selector() -> None:
-    jobs = CI["jobs"]
-    for name, field in {"darwin-cross-wheel": "run_full"}.items():
-        assert "select-tier" in jobs[name]["needs"]
-        assert f"fromJSON(needs.select-tier.outputs.plan || '{{}}').{field}" in str(
-            jobs[name]["steps"]
-        )
-
-
-def test_required_tiered_jobs_fail_closed_when_selector_fails() -> None:
-    for name in ("linux", "native-wheel", "darwin-cross-wheel"):
+def test_tiered_jobs_take_no_runner_unless_planned() -> None:
+    # CI summary checks the plan against the run's job list, so an unplanned
+    # lane is skipped outright; a cancelled run never leaves a FAILURE (#373).
+    for name, field in {
+        "linux": "run_tests",
+        "native-wheel": "run_full",
+        "darwin-cross-wheel": "run_full",
+    }.items():
         job = CI["jobs"][name]
-        # Fail closed when the selector fails, but a superseded (cancelled)
-        # run must never leave FAILURE required checks behind (#373).
-        # Main pushes and the nightly schedule run them at the full tier.
-        assert job["if"] == "${{ !cancelled() }}"
+        assert job["if"] == (
+            f"${{{{ !cancelled() && fromJSON(needs.select-tier.outputs.plan || '{{}}').{field} }}}}"
+        )
         assert "select-tier" in job["needs"]
-        verify = job["steps"][0]
-        assert verify["name"] == "Verify selected CI tier"
-        assert verify["shell"] == "bash"
-        assert verify["if"] == "always()"
-        assert verify["env"]["SELECT_RESULT"] == "${{ needs.select-tier.result }}"
-        assert (
-            verify["env"]["CI_TIER"]
-            == "${{ fromJSON(needs.select-tier.outputs.plan || '{}').tier }}"
-        )
-        assert (
-            verify["env"]["RUN_TESTS"]
-            == "${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}"
-        )
-        assert (
-            verify["env"]["RUN_FULL"]
-            == "${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}"
-        )
-        assert "minimal:false:false|test:true:false|full:true:true" in verify["run"]
-    linux = CI["jobs"]["linux"]
-    assert linux["steps"][1]["name"] == "Minimal tier required-check placeholder"
-    assert (
-        linux["steps"][1]["if"]
-        == "${{ !fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}"
-    )
-    for step in linux["steps"][2:]:
-        assert step["if"] == "${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}", (
-            step
-        )
 
 
-@pytest.mark.parametrize(
-    ("result", "tier", "test", "full", "expected"),
-    [
-        ("success", "minimal", "false", "false", 0),
-        ("success", "test", "true", "false", 0),
-        ("success", "full", "true", "true", 0),
-        ("failure", "minimal", "false", "false", 1),
-        ("success", "", "", "", 1),
-        ("success", "full", "false", "true", 1),
-    ],
-)
-def test_required_check_tier_guard(
-    result: str, tier: str, test: str, full: str, expected: int
-) -> None:
-    guard = CI["jobs"]["linux"]["steps"][0]["run"]
-    env = os.environ | {
-        "SELECT_RESULT": result,
-        "CI_TIER": tier,
-        "RUN_TESTS": test,
-        "RUN_FULL": full,
-    }
-    outcome = subprocess.run(["bash", "-e", "-c", guard], env=env, capture_output=True)
-    assert outcome.returncode == expected
-
-
-def test_required_wheel_matrix_cells_exist_on_every_tier() -> None:
+def test_wheel_matrix_cells() -> None:
     jobs = CI["jobs"]
     for name, expected_cells in {
         "native-wheel": {"ubuntu-latest", "windows-latest"},
         "darwin-cross-wheel": {"x86_64-apple-darwin", "aarch64-apple-darwin"},
     }.items():
-        job = jobs[name]
-        assert "select-tier" in job["needs"]
-        # The matrix still expands after a selector failure on PR, queue and
-        # dispatch events (#373); main pushes and the schedule run full.
-        assert job["if"] == "${{ !cancelled() }}"
-        matrix = job["strategy"]["matrix"]
+        matrix = jobs[name]["strategy"]["matrix"]
         cells = set(matrix.get("os", [])) or {cell["target"] for cell in matrix["include"]}
         assert cells == expected_cells
-        assert job["steps"][1]["name"] == "Minimal tier required-check placeholder"
-        assert (
-            job["steps"][1]["if"]
-            == "${{ !fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}"
-        )
-        for step in job["steps"][2:]:
-            assert "fromJSON(needs.select-tier.outputs.plan || '{}').run_full" in step.get(
-                "if", ""
-            ), step
 
 
 def test_required_status_names_remain() -> None:
@@ -162,15 +89,21 @@ def test_native_backend_and_compiler_fixtures_have_provisioned_tools() -> None:
             assert {"rustfmt", "clippy"} <= set(declared["components"])
 
 
-def test_label_changes_reselect_same_sha() -> None:
+def test_pr_labels_never_raise_the_hosted_tier() -> None:
     payload = {"pull_request": {"head": {"sha": "fixed"}, "labels": []}}
     assert select_ci_tier.select("pull_request", payload) == "minimal"
     payload["pull_request"]["labels"] = [{"name": "ci-test"}]
-    assert select_ci_tier.select("pull_request", payload) == "test"
-    payload["pull_request"]["labels"].append({"name": "ci-full"})
-    assert select_ci_tier.select("pull_request", payload) == "full"
-    payload["pull_request"]["labels"] = []
     assert select_ci_tier.select("pull_request", payload) == "minimal"
+    payload["pull_request"]["labels"].append({"name": "ci-full"})
+    assert select_ci_tier.select("pull_request", payload) == "minimal"
+    # ci-full still selects the widget lint and tests; only a local act replay
+    # (`bosn ci run --mode`) raises the tier.
+    plan = select_ci_tier.build_plan("pull_request", payload, widget_selected=False)
+    assert plan.run_widget and not plan.run_product_builds
+    replay = select_ci_tier.build_plan(
+        "pull_request", payload, widget_selected=False, local_replay=True
+    )
+    assert replay.run_full and replay.run_product_builds
 
 
 def test_manual_and_main_tiers() -> None:
