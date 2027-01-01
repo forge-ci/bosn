@@ -9,6 +9,7 @@ use super::*;
 use kernal_api::async_engine::{CancellationSource, RuntimeBuilder, channel};
 mod macos_guest;
 mod output_limits;
+mod ports;
 
 const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const IDENTITY: &str = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -141,6 +142,7 @@ fn fixture_configuration(command: &SetupEnsureCommand, running: bool) -> serde_j
         manifest_keepalive,
         labels,
         macos_guest,
+        ports,
         ..
     } = command
     else {
@@ -199,6 +201,13 @@ fn fixture_configuration(command: &SetupEnsureCommand, running: bool) -> serde_j
     let mut host = serde_json::json!({"Mounts":declared_mounts,"VolumeDriver":"","Privileged":false,"NetworkMode":"default","Binds":null,"VolumesFrom":null,"DeviceRequests":null,
         "SecurityOpt":null,"GroupAdd":null,"DeviceCgroupRules":null,"PublishAllPorts":false,"AutoRemove":false,"CgroupnsMode":cgroupns,"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"ReadonlyRootfs":false,"PidMode":"","UTSMode":"","UsernsMode":"","IpcMode":ipc,
         "Devices":[],"CapAdd":null,"CapDrop":null,"PortBindings":{},"Tmpfs":tmpfs});
+    for port in ports {
+        let text = port.docker_value();
+        let (host_port, target) = text.rsplit_once(':').unwrap();
+        let host_port = host_port.rsplit_once(':').unwrap().1;
+        host["PortBindings"][target] =
+            serde_json::json!([{"HostIp":port.address,"HostPort":host_port}]);
+    }
     if let Some(guest) = macos_guest.as_ref() {
         host["Devices"] = serde_json::json!([{"PathOnHost":"/dev/kvm","PathInContainer":"/dev/kvm","CgroupPermissions":"rwm"},
             {"PathOnHost":"/dev/net/tun","PathInContainer":"/dev/net/tun","CgroupPermissions":"rwm"}]);
@@ -247,6 +256,7 @@ fn plan(workspace: &Path) -> SetupPlan {
         host_docker_socket: None,
         macos_guest: None,
         manifest_keepalive: false,
+        published_ports: Vec::new(),
     }
 }
 

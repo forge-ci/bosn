@@ -508,6 +508,7 @@ mod tests {
             host_docker_socket: None,
             macos_guest: None,
             manifest_keepalive: false,
+            published_ports: Vec::new(),
         }
     }
 
@@ -553,6 +554,7 @@ mod tests {
                 host_docker_socket: None,
                 macos_guest: None,
                 manifest_keepalive: false,
+                published_ports: Vec::new(),
             },
         )
     }

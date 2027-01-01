@@ -491,7 +491,8 @@ fn published_ports(ports: &[String], path: &str) -> Result<Vec<PublishedPort>, C
         .collect()
 }
 
-fn published_port(text: &str) -> Option<PublishedPort> {
+/// One entry of `ports`; also the grammar of a manifest stack's `ports` (#956).
+pub(crate) fn published_port(text: &str) -> Option<PublishedPort> {
     let (rest, protocol) = match text.rsplit_once('/') {
         Some((rest, "tcp")) => (rest, "tcp"),
         Some((rest, "udp")) => (rest, "udp"),

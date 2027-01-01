@@ -51,6 +51,7 @@ pub struct RunArguments {
     pub args: Vec<String>,
     pub clean: bosn_service::CleanVolumes,
     pub wait: bool,
+    pub json: bool,
     pub stack: Option<String>,
     /// `None` means the nearest `bosn.toml` in the current directory or an
     /// ancestor, as the Python CLI resolved it.
@@ -77,7 +78,7 @@ pub fn run(arguments: impl Iterator<Item = OsString>) {
     std::process::exit(code)
 }
 
-pub const USAGE: &str = "usage: bosn run --task NAME [--stack NAME] [--manifest PATH] [--state-dir STATE_DIR] [--deadline-ms 1..=14400000] [--output-limit 1..=67108864] [--no-ensure] [--detach] [--clean[=all]] [--wait] [-- ARGS...]\n   or: bosn run --stack NAME [--manifest PATH] [--state-dir STATE_DIR] [--deadline-ms 1..=14400000] [--output-limit 1..=67108864]";
+pub const USAGE: &str = "usage: bosn run --task NAME [--stack NAME] [--manifest PATH] [--state-dir STATE_DIR] [--deadline-ms 1..=14400000] [--output-limit 1..=67108864] [--no-ensure] [--detach] [--clean[=all]] [--wait] [-- ARGS...]\n   or: bosn run --stack NAME [--manifest PATH] [--state-dir STATE_DIR] [--deadline-ms 1..=14400000] [--output-limit 1..=67108864] [--json]";
 
 pub fn parse_arguments(
     mut arguments: impl Iterator<Item = OsString>,
@@ -91,7 +92,7 @@ pub fn parse_arguments(
     let mut output_limit = None;
     let mut no_ensure = false;
     let mut detach = false;
-    let mut wait = false;
+    let (mut wait, mut json) = (false, false);
     let mut clean = bosn_service::CleanVolumes::None;
     while let Some(flag) = arguments.next() {
         let flag = task_args::flag_text(flag)?;
@@ -99,7 +100,14 @@ pub fn parse_arguments(
             task_args = task_args::collect_args(arguments)?;
             break;
         }
-        if task_args::set_switch(&flag, &mut no_ensure, &mut detach, &mut clean, &mut wait)? {
+        if task_args::set_switch(
+            &flag,
+            &mut no_ensure,
+            &mut detach,
+            &mut clean,
+            &mut wait,
+            &mut json,
+        )? {
             continue;
         }
         let value = task_args::next_value(&mut arguments, &flag)?;
@@ -146,12 +154,7 @@ pub fn parse_arguments(
                     .map_or(Ok(()), |_| Err(duplicate()))?;
             }
             "--output-limit" => {
-                let value: usize = text()?
-                    .parse()
-                    .map_err(|_| "--output-limit must be an integer".to_owned())?;
-                if value == 0 || value > MANIFEST_MAX_OUTPUT {
-                    return Err(format!("--output-limit must be 1..={MANIFEST_MAX_OUTPUT}"));
-                }
+                let value = task_args::output_limit(&text()?)?;
                 output_limit
                     .replace(value)
                     .map_or(Ok(()), |_| Err(duplicate()))?;
@@ -159,16 +162,18 @@ pub fn parse_arguments(
             other => return Err(format!("unknown option {other}")),
         }
     }
-    require_target(
+    task_args::require_target(
         task.is_some(),
         stack.is_some(),
         task_args::needs_task([no_ensure, detach, wait], &task_args, clean),
+        json,
     )?;
     Ok(RunArguments {
         task,
         args: task_args,
         clean,
         wait,
+        json,
         stack,
         manifest,
         state_dir,
@@ -177,17 +182,6 @@ pub fn parse_arguments(
         no_ensure,
         detach,
     })
-}
-
-/// A run names a task or a stack; the task-only switches need a task.
-fn require_target(task: bool, stack: bool, task_switches: bool) -> Result<(), String> {
-    if !task && !stack {
-        return Err("--task or --stack is required".into());
-    }
-    if !task && task_switches {
-        return Err("--no-ensure, --detach, --clean and --wait require --task".into());
-    }
-    Ok(())
 }
 
 fn valid_name(value: &str) -> Option<String> {
@@ -343,7 +337,10 @@ fn execute(arguments: RunArguments) -> Result<i32, String> {
             .map_err(|error| format!("manifest ensure was refused: {error}"))?;
         let status = follow_job(&runtime, &client, &state_dir, job, false)?;
         match status.state.as_str() {
-            "Succeeded" => {}
+            "Succeeded" => {
+                task_args::report_stack(&stack, &status.published_ports, arguments.json);
+                return Ok(0);
+            }
             "Cancelled" => return Ok(EXIT_INTERRUPTED),
             state => {
                 return Err(format!(
@@ -355,7 +352,6 @@ fn execute(arguments: RunArguments) -> Result<i32, String> {
         }
     }
     let Some(task) = arguments.task else {
-        eprintln!("bosn run: stack {stack} is ensured");
         return Ok(0);
     };
     eprintln!("bosn run: running task {task} in stack {stack}");

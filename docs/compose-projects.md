@@ -62,7 +62,8 @@ Both also end a foreground `up`, so use `--detach` for a project that should sta
 
 An image is resolved once per run: used if Docker has it, else pulled, or built when the service
 declares `build`. A service naming the `image` that another service builds uses that build.
-Published ports bind to `127.0.0.1` unless the file names an address.
+Published ports bind to `127.0.0.1` unless the file names an address. A single container does not
+need Compose for that: see [`ports` on a manifest stack](rust-manifest.md#published-ports-956).
 
 ## What is refused
 

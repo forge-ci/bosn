@@ -185,6 +185,7 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
                     job_id: job.id,
                     job_state: format!("{:?}", job.state),
                     job_waiting_on: job.waiting_on,
+                    job_published_ports: job.published_ports,
                     job_error: job.error.unwrap_or_default(),
                     ..Default::default()
                 },

@@ -39,6 +39,7 @@ pub(super) fn set_switch(
     detach: &mut bool,
     clean: &mut bosn_service::CleanVolumes,
     wait: &mut bool,
+    json: &mut bool,
 ) -> Result<bool, String> {
     if flag.starts_with("--clean") {
         if *clean != bosn_service::CleanVolumes::None {
@@ -55,12 +56,56 @@ pub(super) fn set_switch(
         "--no-ensure" => no_ensure,
         "--detach" => detach,
         "--wait" => wait,
+        "--json" => json,
         _ => return Ok(false),
     };
     if std::mem::replace(switch, true) {
         return Err(format!("{flag} given twice"));
     }
     Ok(true)
+}
+
+/// A run names a task or a stack; the task-only switches need a task, and `--json`
+/// would mix with a task's own stdout.
+pub(super) fn require_target(
+    task: bool,
+    stack: bool,
+    task_switches: bool,
+    json: bool,
+) -> Result<(), String> {
+    if !task && !stack {
+        return Err("--task or --stack is required".into());
+    }
+    if !task && task_switches {
+        return Err("--no-ensure, --detach, --clean and --wait require --task".into());
+    }
+    if json && task {
+        return Err("--json reports a stack; it cannot be combined with --task".into());
+    }
+    Ok(())
+}
+
+pub(super) fn output_limit(text: &str) -> Result<usize, String> {
+    let max = bosn_service::MANIFEST_MAX_OUTPUT;
+    let value: usize = text
+        .parse()
+        .map_err(|_| "--output-limit must be an integer".to_owned())?;
+    if value == 0 || value > max {
+        return Err(format!("--output-limit must be 1..={max}"));
+    }
+    Ok(value)
+}
+
+/// Report an ensured stack: one JSON document on stdout, or a line on stderr (the live ports are
+/// already in the job log above it).
+pub(super) fn report_stack(stack: &str, ports: &[bosn_service::PublishedPort], json: bool) {
+    eprintln!("bosn run: stack {stack} is ensured");
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"stack": stack, "published_ports": ports})
+        );
+    }
 }
 
 pub(crate) fn utf8_value(flag: &str, value: &std::ffi::OsStr) -> Result<String, String> {
@@ -113,6 +158,21 @@ mod clean_tests {
         assert!(parse(&["--stack", "app", "--clean"]).is_err());
         assert!(parse(&["--task", "check", "--clean=bad"]).is_err());
         assert!(parse(&["--task", "check", "--clean", "--clean=all"]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod json_tests {
+    #[test]
+    fn json_reports_a_stack_and_refuses_a_task_whose_stdout_it_would_mix_with() {
+        let parse = |args: &[&str]| {
+            super::super::parse_arguments(args.iter().map(std::ffi::OsString::from))
+        };
+        assert!(parse(&["--stack", "web", "--json"]).unwrap().json);
+        assert!(!parse(&["--stack", "web"]).unwrap().json);
+        assert!(parse(&["--task", "serve", "--json"]).is_err());
+        assert!(parse(&["--stack", "web", "--task", "serve", "--json"]).is_err());
+        assert!(parse(&["--stack", "web", "--json", "--json"]).is_err());
     }
 }
 

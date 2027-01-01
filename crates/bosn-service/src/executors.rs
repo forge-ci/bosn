@@ -246,6 +246,15 @@ pub trait ManifestAppTaskSessionRecorder: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    /// Record the live host ports of the task's stack container (#956) and log `lines`.
+    fn published_ports(
+        &self,
+        _ports: Vec<PublishedPort>,
+        _lines: Vec<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Persist the exact volume contract before creation, then consume the intents after proof.
     fn task_volumes<'a>(
         &'a self,
@@ -653,6 +662,8 @@ pub struct SetupEnsureExecution {
     /// an executor fact rather than an RPC option, so a client cannot turn a
     /// managed object into a daemon-start candidate.
     pub manifest_autostart: bool,
+    /// Live host ports of a manifest stack's container (#956).
+    pub published_ports: Vec<PublishedPort>,
 }
 
 /// Exact durable facts for a manifest-owned named volume.  These are executor

@@ -60,6 +60,26 @@ impl ManifestAppTaskSessionRecorder for ActorManifestAppTaskSessionRecorder {
         })
     }
 
+    fn published_ports(
+        &self,
+        ports: Vec<PublishedPort>,
+        lines: Vec<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move {
+            let id = self.job_id;
+            for command in [
+                JobCommand::Log { id, lines },
+                JobCommand::PublishedPorts { id, ports },
+            ] {
+                self.jobs
+                    .send(command)
+                    .await
+                    .map_err(|_| "job actor stopped while reporting published ports".to_owned())?;
+            }
+            Ok(())
+        })
+    }
+
     fn task_volumes<'a>(
         &'a self,
         volumes: &'a [ManifestVolumeResource],

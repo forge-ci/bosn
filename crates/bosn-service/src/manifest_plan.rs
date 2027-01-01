@@ -196,6 +196,7 @@ pub(crate) async fn manifest_stack_plan(
         host_docker_socket.as_ref(),
         macos_guest.as_ref(),
     );
+    let generation = crate::published_ports::generation(generation, &stack.ports);
     let content_sha256 = generation
         .strip_prefix("sha256:")
         .ok_or_else(|| "manifest generation is invalid".to_owned())?
@@ -318,6 +319,7 @@ pub(crate) async fn manifest_stack_plan(
         .is_none()
         .then(|| MANIFEST_LINUX_IDLE_COMMAND.to_owned());
     let overlay_sources = crate::overlay_source::plan(stack, &mut mounts, &volumes, keep)?;
+    let per_run = task_name.is_some() && !keep;
     let app = SetupApp {
         source,
         environment: stack.env.clone(),
@@ -348,6 +350,13 @@ pub(crate) async fn manifest_stack_plan(
             host_docker_socket,
             manifest_keepalive: macos_guest.is_none(),
             macos_guest,
+            // Only the stack's one long-lived container publishes: per-run
+            // containers run side by side and would fight over the host port.
+            published_ports: if per_run {
+                Vec::new()
+            } else {
+                stack.ports.clone()
+            },
         },
         generation,
         volumes,
@@ -361,6 +370,7 @@ pub(crate) async fn manifest_stack_plan(
         keep,
         overlay_sources,
         cpus,
+        unpublished_ports: per_run && !stack.ports.is_empty(),
     };
     crate::overlay_source::bind_plan(&mut runtime.plan, &runtime.overlay_sources);
     crate::overlay_source::task_workdir(&mut runtime.plan, &runtime.overlay_sources);
@@ -516,6 +526,8 @@ pub(crate) struct ManifestRuntimePlan {
     /// Select the task container lifetime without changing generation identity.
     pub(crate) keep: bool,
     pub(crate) overlay_sources: Vec<crate::overlay_source::OverlaySource>,
+    /// The stack declares ports that this per-run task does not publish (#956).
+    pub(crate) unpublished_ports: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

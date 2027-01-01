@@ -6,6 +6,9 @@ use super::*;
 pub(crate) struct ReplyWire {
     #[prost(string, optional, tag = "74")]
     pub(crate) job_waiting_on: Option<String>,
+    /// Code 50: live host ports (#956). Empty from an older daemon.
+    #[prost(message, repeated, tag = "75")]
+    pub(crate) job_published_ports: Vec<crate::PublishedPort>,
     #[prost(message, optional, tag = "72")]
     pub(crate) daemon_build: Option<crate::BuildIdentity>,
     #[prost(uint32, tag = "1")]
@@ -513,6 +516,7 @@ pub(crate) fn decode_reply(v: ReplyWire) -> Result<Reply, Error> {
         40 => Ok(Reply::Job(v.job_id)),
         50 => Ok(Reply::JobStatus(JobStatus {
             waiting_on: v.job_waiting_on,
+            published_ports: v.job_published_ports,
             id: v.job_id,
             state: v.job_state,
             error: (!v.job_error.is_empty()).then_some(v.job_error),

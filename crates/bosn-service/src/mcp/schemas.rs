@@ -69,7 +69,7 @@ pub(crate) fn tools_list() -> Value {
             {"name":"bosn_setup_adopt","description":"STATE CHANGE: restore registry ownership only after the daemon proves an existing app has exact Bosn labels, deterministic name, and prepared image identity. Confirmation required; no Docker controls.","inputSchema":setup_adopt_schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
             {
                 "name": "bosn_job_status",
-                "description": "Read the state of one native daemon job.",
+                "description": "Read the state of one native daemon job, including `published_ports`: the live host address and port of every port its manifest stack declares with `ports`.",
                 "inputSchema": job_id_schema(),
                 "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
             },
@@ -120,7 +120,7 @@ pub(crate) fn tools_list() -> Value {
             },
             {
                 "name": "bosn_manifest_ensure",
-                "description": "Submit a bounded daemon-owned ensure of one explicitly named legacy Bosn manifest stack. The supported runtime slice accepts a workspace-contained local TOML manifest, an immutable external image or a workspace Dockerfile (root or nested) whose external images are digest-pinned, declared environment, typed managed volumes, safe workspace binds/workdir, an explicit host Docker socket bind (its resources are outside Bosn supervision), and bounded tmpfs target/ro/rw/size/exec/mode declarations. Dockerfile contexts are copied into daemon-owned content-addressed state; symlinks, other host paths, replacement controls, and arbitrary Docker controls are refused.",
+                "description": "Submit a bounded daemon-owned ensure of one explicitly named legacy Bosn manifest stack. The supported runtime slice accepts a workspace-contained local TOML manifest, an immutable external image or a workspace Dockerfile (root or nested) whose external images are digest-pinned, declared environment, typed managed volumes, safe workspace binds/workdir, an explicit host Docker socket bind (its resources are outside Bosn supervision), bounded tmpfs target/ro/rw/size/exec/mode declarations, and published `ports` (bound to 127.0.0.1 unless an address is given; read the assigned host ports from bosn_job_status). Dockerfile contexts are copied into daemon-owned content-addressed state; symlinks, other host paths, replacement controls, and arbitrary Docker controls are refused.",
                 "inputSchema": manifest_ensure_schema(),
                 "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
             },

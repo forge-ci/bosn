@@ -114,6 +114,8 @@ mod manifest_recovery;
 mod manifest_runtime;
 mod manifest_target_volume;
 mod manifest_volume_registry;
+mod published_ports;
+pub use published_ports::PublishedPort;
 pub mod mcp;
 pub mod owned_accounting;
 mod owner;

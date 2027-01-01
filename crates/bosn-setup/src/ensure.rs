@@ -34,10 +34,12 @@ macro_rules! fail {
 
 mod checks;
 mod derive;
+mod ports;
 mod seed_labels;
 use checks::*;
 use derive::*;
 pub use derive::{setup_container_name, verify_setup_observation};
+pub use ports::SetupPortFailure;
 
 /// Stamped on every setup container and volume; no registry id rides with it.
 pub const LABEL_MANAGED: &str = "com.zackees.bosn.setup-managed";
@@ -120,6 +122,7 @@ pub enum SetupEnsureCommand {
         manifest_keepalive: bool,
         labels: BTreeMap<String, String>,
         macos_guest: Box<Option<SetupEnsureMacosGuest>>,
+        ports: Vec<bosn_core::manifest::StackPort>,
     },
     Start {
         container_name: String,
@@ -173,6 +176,7 @@ impl SetupEnsureCommand {
                 manifest_keepalive,
                 labels,
                 macos_guest,
+                ports,
             } => {
                 // Request the namespaces verification requires (#561): a daemon's own
                 // defaults are `host` cgroupns on cgroup v1 and may be `shareable` IPC.
@@ -262,6 +266,9 @@ impl SetupEnsureCommand {
                         args.push("--env".into());
                         args.push(format!("{key}={value}"));
                     }
+                }
+                for port in ports {
+                    args.extend(["--publish".into(), port.docker_value()]);
                 }
                 if *manifest_keepalive {
                     args.extend(["--entrypoint".into(), "sh".into()]);
@@ -410,6 +417,8 @@ pub enum SetupEnsureError {
         action: &'static str,
         detail: String,
     },
+    #[error("{0}")]
+    Port(SetupPortFailure),
     #[error("setup app ensure engine protocol: {0}")]
     EngineProtocol(&'static str),
 }
@@ -524,7 +533,7 @@ async fn ensure_setup_app_once<E: SetupEnsureEngine>(
             request,
         )
         .await?;
-        require_action_success("container start", response)?;
+        require_started(response, &derived)?;
         return Ok(SetupEnsureResult {
             container_name: derived.container_name,
             container_id: observed.container_id,
@@ -571,7 +580,7 @@ async fn ensure_setup_app_once<E: SetupEnsureEngine>(
         request,
     )
     .await?;
-    require_action_success("container start", response)?;
+    require_started(response, &derived)?;
     Ok(SetupEnsureResult {
         container_name: derived.container_name,
         container_id,
@@ -758,6 +767,18 @@ fn require_action_success(
         Ok(result)
     } else {
         Err(action_failed(action, &result))
+    }
+}
+
+fn require_started(
+    response: SetupEnsureResponse,
+    derived: &DerivedEnsure,
+) -> Result<(), SetupEnsureError> {
+    match response {
+        SetupEnsureResponse::Command(result) if !result.ok() => {
+            Err(ports::start_failed(&result, derived))
+        }
+        response => require_action_success("container start", response).map(|_| ()),
     }
 }
 

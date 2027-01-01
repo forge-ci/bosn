@@ -78,6 +78,7 @@ fn daemon_start_reproves_then_starts_only_an_exact_stopped_manifest_container() 
         let proof = recovery_fixture_proof(&plan.plan, &prepared);
         let name = bosn_setup::setup_container_name(&plan.plan, &workspace, &prepared).unwrap();
         let execution = SetupEnsureExecution {
+            published_ports: Vec::new(),
             receipt: "seed".into(),
             resource: SetupEnsureResource {
                 id: format!("manifest-container:app:{}", plan.generation),
@@ -169,6 +170,7 @@ fn daemon_start_refuses_manifest_source_drift_without_inspecting_or_starting() {
             let content = plan.generation.strip_prefix("sha256:").unwrap();
             let name = format!("bosn-setup-recovery-{content}");
             let execution = SetupEnsureExecution {
+                published_ports: Vec::new(),
                 receipt: "seed".into(),
                 resource: SetupEnsureResource {
                     id: format!("manifest-container:app:{}", plan.generation),

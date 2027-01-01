@@ -101,6 +101,58 @@ pub(crate) fn setup_gc_preview(
     Ok(SetupGcPreview { candidates, counts })
 }
 
+/// A manifest stack's container that a newer generation may replace (#956).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SupersededContainer {
+    pub container: SetupGcCandidate,
+    /// A task session or a lease still uses it, so it must keep running.
+    pub busy: bool,
+}
+
+/// The record of `name`, when it is this exact stack's own container and nobody else's.
+pub(crate) fn superseded_manifest_container(
+    connection: &Connection,
+    workspace: &str,
+    stack: &str,
+    name: &str,
+) -> Result<Option<SupersededContainer>, Error> {
+    let rows = connection.query(
+        "SELECT r.id,r.generation,\
+            (EXISTS (SELECT 1 FROM leases AS l WHERE l.resource_id=r.id) \
+             OR EXISTS (SELECT 1 FROM execution_sessions AS s \
+                WHERE s.container_id=r.id OR s.container_id=r.name)) \
+         FROM resources AS r WHERE r.name=? AND r.workspace=? AND r.stack=? \
+         AND r.kind='container' AND r.state IN ('active','retired') \
+         AND r.id GLOB 'manifest-container:*' AND r.name GLOB 'bosn-setup-*' \
+         AND NOT EXISTS (SELECT 1 FROM resource_uses AS u WHERE u.resource_id=r.id \
+            AND (u.workspace<>r.workspace OR u.stack<>r.stack)) LIMIT 1",
+        &[
+            Value::Text(name.into()),
+            Value::Text(workspace.into()),
+            Value::Text(stack.into()),
+        ],
+        QueryLimits {
+            max_rows: 1,
+            max_bytes: 4096,
+        },
+    )?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let busy = match row.get(2) {
+        Some(Value::Integer(value)) => *value != 0,
+        _ => return Err(Error::BadRow("superseded container use")),
+    };
+    Ok(Some(SupersededContainer {
+        container: SetupGcCandidate {
+            id: text(row, 0)?,
+            name: name.into(),
+            generation: text(row, 1)?,
+        },
+        busy,
+    }))
+}
+
 pub(crate) fn setup_gc_candidate(
     connection: &mut Connection,
     workspace: &str,

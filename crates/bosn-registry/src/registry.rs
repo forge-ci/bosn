@@ -536,6 +536,15 @@ impl Registry {
             resource,
         )
     }
+    /// This exact manifest stack's own container `name`, and whether anything still uses it.
+    pub fn superseded_manifest_container(
+        &self,
+        workspace: &str,
+        stack: &str,
+        name: &str,
+    ) -> Result<Option<SupersededContainer>, Error> {
+        superseded_manifest_container(&self.connection, workspace, stack, name)
+    }
     /// Re-read one exact preview candidate.  This is used by the daemon before
     /// any engine mutation; it intentionally accepts no selector or glob.
     pub fn setup_gc_candidate(

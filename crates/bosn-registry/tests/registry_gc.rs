@@ -843,3 +843,54 @@ fn setup_done_is_workspace_isolated_idempotent_and_preserves_shared_resources() 
                 && u.state == ResourceState::Active)
     );
 }
+
+#[test]
+fn only_this_stacks_own_container_is_superseded_and_any_use_makes_it_busy() {
+    let (_directory, path) = database_path();
+    let mut registry =
+        Registry::create_writer(&path, "11111111-2222-4333-8444-555555555555").unwrap();
+    let (workspace, generation) = ("/canonical/work", "sha256:one");
+    let put = |registry: &mut Registry, suffix: &str, user: &str| {
+        let id = format!("manifest-container:{suffix}");
+        let name = format!("bosn-setup-{suffix}");
+        let mut tx = registry.begin_immediate().unwrap();
+        tx.put_resource(&active_setup_container(&id, &name, workspace, generation))
+            .unwrap();
+        tx.put_resource_use(&active_setup_use(&id, user, generation))
+            .unwrap();
+        tx.commit().unwrap();
+        (id, name)
+    };
+    let (id, name) = put(&mut registry, "own", workspace);
+    let (_, shared) = put(&mut registry, "shared", "/elsewhere");
+    let stack = registry.resources(0, 10).unwrap().items[0].stack.clone();
+    let find = |registry: &Registry, workspace: &str, stack: &str, name: &str| {
+        registry
+            .superseded_manifest_container(workspace, stack, name)
+            .unwrap()
+    };
+    let found = find(&registry, workspace, &stack, &name).unwrap();
+    assert_eq!(found.container.id, id);
+    assert_eq!(found.container.generation, generation);
+    assert!(!found.busy);
+    assert!(find(&registry, "/elsewhere", &stack, &name).is_none());
+    assert!(find(&registry, workspace, "other", &name).is_none());
+    assert!(find(&registry, workspace, &stack, "bosn-setup-absent").is_none());
+    assert!(
+        find(&registry, workspace, &stack, &shared).is_none(),
+        "a container another checkout uses is not ours to stop"
+    );
+
+    let mut tx = registry.begin_immediate().unwrap();
+    tx.put_execution_session(&ExecutionSession {
+        id: "session".into(),
+        container_id: name.clone(),
+        engine_binary: "docker".into(),
+        client_pid: 1,
+        client_start: None,
+        lease_ids: Vec::new(),
+    })
+    .unwrap();
+    tx.commit().unwrap();
+    assert!(find(&registry, workspace, &stack, &name).unwrap().busy);
+}

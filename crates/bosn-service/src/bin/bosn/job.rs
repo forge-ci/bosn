@@ -233,7 +233,7 @@ pub(crate) fn print_job_status(status: &JobStatus, json: bool) {
             "{}",
             json!({
                 "action": "job_status",
-                "job": {"id": status.id, "state": status.state, "error": status.error, "waiting_on": status.waiting_on},
+                "job": {"id": status.id, "state": status.state, "error": status.error, "waiting_on": status.waiting_on, "published_ports": status.published_ports},
             })
         );
     } else {
@@ -242,6 +242,9 @@ pub(crate) fn print_job_status(status: &JobStatus, json: bool) {
         println!("state: {}", status.state);
         if let Some(name) = &status.waiting_on {
             println!("waiting on container: {name}");
+        }
+        for port in &status.published_ports {
+            println!("port: {port}");
         }
         if let Some(error) = &status.error {
             println!("error: {error}");

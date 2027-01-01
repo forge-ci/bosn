@@ -31,6 +31,7 @@ mod registry_schema;
 mod rows;
 mod storage;
 pub mod volume_seed;
+pub use gc_query::SupersededContainer;
 use gc_query::*;
 pub use immediate::*;
 pub use read_only::*;

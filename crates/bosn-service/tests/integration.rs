@@ -23,6 +23,7 @@ mod setup_ensure_docker;
 mod setup_lifecycle_docker;
 mod setup_remote_https;
 mod setup_task_docker;
+mod stack_ports_docker;
 mod stack_task_docker;
 mod support;
 mod unmanaged_apply;

@@ -16,6 +16,7 @@ pub(crate) struct DerivedEnsure {
     pub(crate) tmpfs: Vec<SetupEnsureTmpfs>,
     pub(crate) host_docker_socket: Option<crate::SetupHostDockerSocket>,
     pub(crate) macos_guest: Option<SetupEnsureMacosGuest>,
+    pub(crate) ports: Vec<bosn_core::manifest::StackPort>,
 }
 
 impl DerivedEnsure {
@@ -33,6 +34,7 @@ impl DerivedEnsure {
             manifest_keepalive: self.manifest_keepalive,
             labels: self.labels.clone(),
             macos_guest: Box::new(self.macos_guest.clone()),
+            ports: self.ports.clone(),
         }
     }
 }
@@ -155,7 +157,9 @@ pub(crate) fn derive_creation(
         tmpfs,
         host_docker_socket: plan.host_docker_socket.clone(),
         macos_guest,
+        ports: plan.published_ports.clone(),
     };
+    derived.ports.sort_unstable();
     derived
         .mounts
         .sort_by(|left, right| left.target.cmp(&right.target));
@@ -275,6 +279,11 @@ pub(crate) fn validate_plan_shape(plan: &SetupPlan) -> Result<(), SetupEnsureErr
     {
         return Err(SetupEnsureError::InvalidRequest(
             "host Docker socket receipt was modified",
+        ));
+    }
+    if plan.macos_guest.is_some() && !plan.published_ports.is_empty() {
+        return Err(SetupEnsureError::InvalidRequest(
+            "a macOS guest publishes only its own ports",
         ));
     }
     if let Some(guest) = &plan.macos_guest

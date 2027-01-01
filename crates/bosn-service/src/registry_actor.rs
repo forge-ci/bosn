@@ -374,6 +374,27 @@ pub(crate) async fn registry_actor(
                     }
                 }
             }
+            DbCommand::SupersededManifestContainer {
+                workspace,
+                stack,
+                name,
+                reply,
+            } => {
+                let worker = async_engine::launch_blocking(move || {
+                    let result = registry.superseded_manifest_container(&workspace, &stack, &name);
+                    (registry, result)
+                });
+                match worker.await {
+                    Ok((returned, result)) => {
+                        registry = returned;
+                        let _ = reply.send(result.map_err(Error::Registry));
+                    }
+                    Err(_) => {
+                        let _ = reply.send(Err(Error::ActorClosed));
+                        return;
+                    }
+                }
+            }
             DbCommand::SetupGcCandidate {
                 workspace,
                 id,

@@ -211,6 +211,13 @@ impl Backend for FakeBackend {
         self.daemon_reads += 1;
         Ok(JobStatus {
             waiting_on: None,
+            published_ports: vec![crate::PublishedPort {
+                stack: "web".into(),
+                host_ip: "127.0.0.1".into(),
+                host_port: 49153,
+                container_port: 80,
+                protocol: "tcp".into(),
+            }],
             id,
             state: "Running".into(),
             error: None,
@@ -322,6 +329,7 @@ impl Backend for FakeBackend {
             host_docker_socket: None,
             macos_guest: None,
             manifest_keepalive: false,
+            published_ports: Vec::new(),
         })
     }
 }

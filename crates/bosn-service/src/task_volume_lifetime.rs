@@ -45,6 +45,7 @@ pub(super) async fn record_kept(
         "manifest-container"
     };
     let execution = SetupEnsureExecution {
+        published_ports: Vec::new(),
         receipt: format!("ensured task stack {}", request.stack),
         resource: SetupEnsureResource {
             id: setup_container_resource_id(kind, &request.stack, &observed.container_name),
