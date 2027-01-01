@@ -245,5 +245,6 @@ pub(crate) fn read_all<T>(
 }
 
 pub(super) mod images;
+mod pulled;
 #[cfg(test)]
 mod tests;

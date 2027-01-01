@@ -805,6 +805,22 @@ pub(crate) async fn registry_actor(
                     }
                 }
             }
+            DbCommand::PulledImages { command, reply } => {
+                let worker = async_engine::launch_blocking(move || {
+                    let result = image_pull::records::execute(&mut registry, command);
+                    (registry, result)
+                });
+                match worker.await {
+                    Ok((returned, result)) => {
+                        registry = returned;
+                        let _ = reply.send(result.map_err(Error::Registry));
+                    }
+                    Err(_) => {
+                        let _ = reply.send(Err(Error::ActorClosed));
+                        return;
+                    }
+                }
+            }
             DbCommand::RecordSetupAdoption { execution, reply } => {
                 let worker = async_engine::launch_blocking(move || {
                     let result = record_setup_adoption(&mut registry, &execution);

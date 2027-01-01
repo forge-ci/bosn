@@ -79,7 +79,7 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
     let r = decode_task_request(f.payload())?;
     let changes_admission = matches!(
         r.operation,
-        4 | 8 | 9 | 10 | 21 | 22 | 23 | 24 | 39 | 40 | 41
+        4 | 8 | 9 | 10 | 21 | 22 | 23 | 24 | 39 | 40 | 41 | image_pull::OPERATION
     );
     let _admission_guard = if changes_admission {
         Some(admission.lock().await)
@@ -155,6 +155,9 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
                         )
                     })
                     .await;
+                    if apply {
+                        image_pull::forget_absent(&DockerEngine::docker(), &actor).await;
+                    }
                     match outcome {
                         Ok(outcome) => outcome.summary.into(),
                         Err(_) => ReplyWire {
@@ -911,6 +914,7 @@ pub(crate) async fn handle(mut s: AsyncStream, context: ConnectionContext) -> Re
                 },
             },
             compose_project::OPERATION => compose_project::submit(&jobs, r).await,
+            image_pull::OPERATION => image_pull::submit(&jobs, r).await,
             _ => ReplyWire {
                 code: 2,
                 ..Default::default()

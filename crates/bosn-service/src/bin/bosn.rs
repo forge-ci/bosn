@@ -66,6 +66,8 @@ mod job;
 mod jobs;
 #[path = "bosn/manifest.rs"]
 mod manifest;
+#[path = "bosn/pull.rs"]
+mod pull;
 #[path = "bosn/registry.rs"]
 mod registry;
 #[path = "bosn/run.rs"]
@@ -127,6 +129,7 @@ fn main() {
         "widget" => widget::run(arguments),
         "manifest" => run_manifest(arguments),
         "run" => run::run(arguments),
+        "pull" => pull::run(arguments),
         "setup" => run_setup(arguments),
         "job" => run_job(arguments),
         "jobs" => jobs::run(arguments),
@@ -229,6 +232,7 @@ fn usage() -> ! {
     eprintln!("   or: {}", widget::USAGE.trim_start_matches("usage: "));
     eprintln!("usage: bosn mcp [--state-dir STATE_DIR]");
     eprintln!("   or: {}", run::USAGE.trim_start_matches("usage: "));
+    eprintln!("   or: {}", pull::USAGE.trim_start_matches("usage: "));
     eprintln!(
         "   or: bosn secret set github_token [--from-gh] [--state-dir STATE_DIR] (value on stdin)\n   or: bosn secret status [--state-dir STATE_DIR] [--json]\n   or: bosn secret remove github_token [--state-dir STATE_DIR]"
     );

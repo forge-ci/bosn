@@ -82,14 +82,14 @@ pub(crate) async fn execute(
                     if cancellation.is_cancelled() {
                         return Err(held(&target.name, "cancelled client"));
                     }
-                    remove_owned(&engine, &container)?;
+                    remove_owned(&engine, &container, &[])?;
                 }
                 check_lease(&state, &target)?;
                 revalidate(&engine, &state, &volume, Some(&owner), policy())?;
                 if cancellation.is_cancelled() {
                     return Err(held(&target.name, "cancelled client"));
                 }
-                remove_owned(&engine, &volume)?;
+                remove_owned(&engine, &volume, &[])?;
                 crate::daemon_log!("bosn task clean: removed volume {}", target.name);
             }
         }
@@ -140,7 +140,7 @@ pub(crate) async fn remove_kept(
         if cancellation.is_cancelled() {
             return Err(held(&observed.container_name, "cancelled client"));
         }
-        remove_owned(&engine, &candidate)?;
+        remove_owned(&engine, &candidate, &[])?;
         crate::daemon_log!(
             "bosn task clean: removed kept container {} ({})",
             observed.container_name,

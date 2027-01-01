@@ -88,6 +88,8 @@ pub(crate) trait Backend {
         &mut self,
         request: ManifestAppTaskJobRequest,
     ) -> Result<u64, Error>;
+    /// Submit one bounded image pull, detached from this MCP process.
+    fn submit_image_pull(&mut self, request: ImagePullRequest) -> Result<u64, Error>;
     /// Submit one complete setup plan, image-preparation, and declared-task
     /// job.  The named task is the only executable selection exposed to MCP;
     /// the daemon derives all task details from the validated setup document.
@@ -238,6 +240,10 @@ impl Backend for DaemonBackend<'_> {
     }
     fn cancel_job(&mut self, id: u64) -> Result<(), Error> {
         self.runtime.run(self.client.cancel_job(id))
+    }
+    fn submit_image_pull(&mut self, request: ImagePullRequest) -> Result<u64, Error> {
+        self.runtime
+            .run(self.client.submit_image_pull(request, None))
     }
     fn submit_setup_prepare(&mut self, request: SetupPrepareRequest) -> Result<u64, Error> {
         self.runtime.run(self.client.submit_setup_prepare(request))

@@ -210,8 +210,8 @@ fn retention_with_backing_disk(
             )
             .and_then(|recheck| match recheck {
                 Recheck::Gone => Ok(None),
-                Recheck::Reclaimable(measured) => {
-                    remove_owned(engine, candidate).map(|removed| removed.then_some(measured))
+                Recheck::Reclaimable { bytes, pulled } => {
+                    remove_owned(engine, candidate, &pulled).map(|removed| removed.then_some(bytes))
                 }
             });
             match outcome {
@@ -479,8 +479,13 @@ fn signals(in_use: bool) -> bosn_core::Signals {
 enum Recheck {
     /// The object no longer exists.
     Gone,
-    /// Still reclaimable, with the size this read measured (if the engine reported one).
-    Reclaimable(Option<i128>),
+    /// Still reclaimable.
+    Reclaimable {
+        /// The size this read measured, if the engine reported one.
+        bytes: Option<i128>,
+        /// The references of a proven pulled image.
+        pulled: Vec<String>,
+    },
 }
 
 /// Recheck a candidate and return its fresh size or absence.
@@ -493,7 +498,7 @@ fn revalidate(
 ) -> Result<Recheck, String> {
     let options = RunOptions::bounded(RETENTION_READ_DEADLINE, RETENTION_OUTPUT_LIMIT);
     let authority = authority::Authority::load(state_dir, false);
-    let mut tags = None;
+    let mut image = None;
     let (name, labels, age, in_use, bytes) = match candidate.kind {
         ResourceKind::Container => {
             let probe = vec![candidate.id.clone()];
@@ -542,10 +547,10 @@ fn revalidate(
                 return Ok(Recheck::Gone);
             };
             let in_use = !image_is_unused(engine, &entry.id, options);
-            tags = Some(entry.repo_tags.clone());
+            let entry = image.insert(entry);
             (
                 entry.id.clone(),
-                entry.labels(),
+                BTreeMap::new(),
                 entry.created_age(now_seconds()),
                 in_use,
                 entry.size_bytes(),
@@ -564,8 +569,8 @@ fn revalidate(
             candidate.id
         ));
     };
-    let proven = match &tags {
-        Some(tags) => authority.prove_image(&name, tags, labels, age, in_use),
+    let proven = match &image {
+        Some(image) => authority.prove_image(image, age, in_use),
         None => authority.prove(candidate.kind, &name, labels, age, in_use),
     };
     let fresh = bosn_core::ObservedArtifact {
@@ -580,7 +585,10 @@ fn revalidate(
         return Err(format!("{} workspace safety changed", candidate.id));
     }
     match classify_managed(&fresh, our_registry, policy.recheck_gates()).hold {
-        None => Ok(Recheck::Reclaimable(bytes)),
+        None => Ok(Recheck::Reclaimable {
+            bytes,
+            pulled: image.map_or_else(Vec::new, |image| authority.pulled_references(&image)),
+        }),
         Some(reason) => Err(format!(
             "{} {} is no longer reclaimable: {}",
             candidate.kind.as_str(),
@@ -595,7 +603,11 @@ fn revalidate(
 /// A volume's identity *is* its name, since Docker exposes no separate volume id; the name is
 /// what was proven by the label read and what is passed here. Nothing is removed by tag.
 /// `Ok(true)` when this call removed the object, `Ok(false)` when Docker reports it already gone.
-fn remove_owned(engine: &DockerEngine, candidate: &RetentionVerdict) -> Result<bool, String> {
+fn remove_owned(
+    engine: &DockerEngine,
+    candidate: &RetentionVerdict,
+    pulled: &[String],
+) -> Result<bool, String> {
     let options = RunOptions::bounded(RETENTION_REMOVAL_DEADLINE, RETENTION_REMOVAL_OUTPUT_LIMIT);
     let argv: Vec<std::borrow::Cow<'_, str>> = match candidate.kind {
         // No `-f`: a container can start between the re-check and this call, and forcing it
@@ -605,7 +617,7 @@ fn remove_owned(engine: &DockerEngine, candidate: &RetentionVerdict) -> Result<b
         ResourceKind::Container => vec!["rm".into(), candidate.id.as_str().into()],
         ResourceKind::Volume => vec!["volume".into(), "rm".into(), candidate.id.as_str().into()],
         ResourceKind::Network => vec!["network".into(), "rm".into(), candidate.id.as_str().into()],
-        ResourceKind::Image => images::removal_argv(engine, &candidate.id),
+        ResourceKind::Image => images::removal_argv(engine, &candidate.id, pulled),
         _ => return Err("unsupported kind for removal".to_owned()),
     };
     let argv: Vec<&str> = argv.iter().map(AsRef::as_ref).collect();
@@ -893,7 +905,7 @@ pub use catalog::{Release, labelled_registries, release_registry};
 mod idle;
 mod image_facts;
 mod images;
-use images::ImageDetail;
+pub(crate) use images::ImageDetail;
 mod merged_branches;
 mod networks;
 mod pressure;

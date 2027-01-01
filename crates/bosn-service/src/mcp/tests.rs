@@ -11,6 +11,7 @@ struct FakeBackend {
     manifest_converge_calls: Vec<ManifestConvergeJobRequest>,
     manifest_app_task_calls: Vec<ManifestAppTaskJobRequest>,
     setup_task_calls: Vec<SetupTaskJobRequest>,
+    image_pull_calls: Vec<ImagePullRequest>,
     setup_app_task_calls: Vec<SetupAppTaskJobRequest>,
     daemon_reads: u32,
     setup_prepare_error: bool,
@@ -232,6 +233,10 @@ impl Backend for FakeBackend {
         self.cancelled.push(id);
         Ok(())
     }
+    fn submit_image_pull(&mut self, request: ImagePullRequest) -> Result<u64, Error> {
+        self.image_pull_calls.push(request);
+        Ok(42)
+    }
     fn submit_setup_prepare(&mut self, request: SetupPrepareRequest) -> Result<u64, Error> {
         if self.setup_prepare_error {
             return Err(Error::Protocol(
@@ -397,6 +402,7 @@ fn stdio_initialize_lists_tools_and_calls_status() {
             "bosn_manifest_ensure",
             "bosn_manifest_converge",
             "bosn_manifest_app_task",
+            "bosn_pull",
             "bosn_setup_task",
             "bosn_setup_app_task",
             "bosn_ci_plan",
@@ -533,6 +539,44 @@ fn stdio_initialize_lists_tools_and_calls_status() {
     );
     assert_eq!(replies[2]["result"]["isError"], false);
     assert_eq!(replies[2]["result"]["structuredContent"]["resources"], 3);
+}
+
+#[test]
+fn an_image_pull_is_submitted_once_with_bounded_arguments() {
+    let call = |id: u32, arguments: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"bosn_pull","arguments":{arguments}}}}}"#
+        ) + "\n"
+    };
+    let mut backend = FakeBackend::default();
+    let replies = exchange(
+        &[
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n".to_owned(),
+            call(
+                2,
+                r#"{"image":"alpine:3.20","deadline_ms":5,"output_limit":7}"#,
+            ),
+            call(
+                3,
+                r#"{"image":"--all-tags","deadline_ms":5,"output_limit":7}"#,
+            ),
+            call(
+                4,
+                r#"{"image":"alpine","deadline_ms":14400001,"output_limit":7}"#,
+            ),
+            call(5, r#"{"image":"alpine","output_limit":7}"#),
+        ]
+        .concat(),
+        &mut backend,
+    );
+    assert_eq!(replies[1]["result"]["structuredContent"]["job_id"], 42);
+    for refused in &replies[2..] {
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+    }
+    assert_eq!(backend.image_pull_calls.len(), 1);
+    let request = &backend.image_pull_calls[0];
+    assert_eq!(request.reference.to_string(), "alpine:3.20");
+    assert_eq!(request.output_limit, 7);
 }
 
 #[test]

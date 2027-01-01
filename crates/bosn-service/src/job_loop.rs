@@ -855,6 +855,10 @@ pub(crate) fn launch_started_setup_jobs(
                     )
                     .await,
                 )),
+                SetupJobRequest::ImagePull(request) => Some((
+                    SetupJobKind::ImagePull,
+                    image_pull::run_job(request, &manifest_registry, &token, &logs).await,
+                )),
             };
             let state = if token.is_cancelled() {
                 "cancelled"

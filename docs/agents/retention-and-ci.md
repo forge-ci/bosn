@@ -38,6 +38,9 @@ and pinning gates on every removal.
 - **Merged-branch reclamation (#732):** present workspaces whose branch has a merged GitHub PR
   at exact local HEAD reclaim idle volumes past 1 h as `branch-merged` (bounded `gh` lookups
   on blocking worker, max 8/pass, cached).
+- **Pulled images (#955):** `bosn pull` records an image only if Bosn brought it to the machine,
+  under a fingerprint of the state it left. Any mismatch means the image is not ours: hold it.
+  Never widen this to images a stack pulled, and never `rmi -f`.
 - **Image family cap (#663):** keep the 3 most recently referenced images per repository family
   and task past the 1 h idle floor; re-check all container references before removal.
 - **Owned footprint ceiling (#508, #771, #769):** past `DEFAULT_OWNED_CEILING` (256 GiB,

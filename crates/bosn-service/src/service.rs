@@ -443,6 +443,7 @@ impl Service {
         let _maintenance = (!cfg!(test)).then(|| {
             let state_dir = self.state_dir.clone();
             let stop = self.stop.token();
+            let registry = actor.clone();
             async_engine::launch(async move {
                 let mut window =
                     maintenance_window::MaintenanceWindow::new(Instant::now(), SystemTime::now());
@@ -499,6 +500,7 @@ impl Service {
                     } else if async_engine::cancellable(&stop, finished).await.is_err() {
                         break;
                     }
+                    image_pull::forget_absent(&DockerEngine::docker(), &registry).await;
                     window.finished(Instant::now(), SystemTime::now());
                 }
             })
