@@ -225,9 +225,9 @@ def select_tier(
         if manual_tier is CiTier.FULL and not re.fullmatch(r"[0-9a-fA-F]{40}", manual_sha):
             raise ValueError("full manual CI requires a 40-character commit_sha")
         return manual_tier
-    # Main pushes and the nightly schedule run the expensive tier, so it is
-    # reached without a hand dispatch; PRs and the merge queue stay cheap.
-    if event in (GithubEvent.PUSH, GithubEvent.SCHEDULE):
+    # The nightly schedule runs the expensive tier, so it is reached without a
+    # hand dispatch; PRs, the merge queue and main pushes stay cheap (GEN-047).
+    if event is GithubEvent.SCHEDULE:
         return CiTier.FULL
     # GEN-047: a hosted PR never builds the product, whatever its labels. The
     # labels raise the tier only in a local act replay (`bosn ci run --mode`).
@@ -246,11 +246,11 @@ def has_widget_label(event: GithubEvent, labels: frozenset[TierLabel]) -> bool:
 
 
 def selects_product_builds(event: GithubEvent, tier: CiTier) -> bool:
-    """GEN-047 (forge-ci/ci.yml#799): no product build on a PR or merge group.
+    """GEN-047 (forge-ci/ci.yml#799): no product build on a PR, merge group or push.
 
     A PR reaches a tier above minimal only in a local act replay.
     """
-    if event is GithubEvent.MERGE_GROUP:
+    if event in (GithubEvent.MERGE_GROUP, GithubEvent.PUSH):
         return False
     return event is not GithubEvent.PULL_REQUEST or tier is not CiTier.MINIMAL
 

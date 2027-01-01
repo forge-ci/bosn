@@ -107,9 +107,9 @@ def test_pr_labels_never_raise_the_hosted_tier() -> None:
 
 
 def test_manual_and_main_tiers() -> None:
-    # The expensive tier is reached automatically: every main push and the
-    # nightly schedule run it, so no hand `tier=full` dispatch is needed.
-    assert select_ci_tier.select("push", {}) == "full"
+    # The expensive tier is reached automatically by the nightly schedule, so
+    # no hand `tier=full` dispatch is needed; a main push builds no product.
+    assert select_ci_tier.select("push", {}) == "minimal"
     assert select_ci_tier.select("schedule", {}) == "full"
     # The merge queue runs the default tier against the merge result (#734).
     queued = {"merge_group": {"base_sha": "b" * 40, "head_sha": "c" * 40}}
@@ -157,11 +157,10 @@ def test_full_coverage_sentinel_waits_for_every_lane() -> None:
     assert "full-coverage" in timing["needs"]
 
 
-def test_main_push_and_schedule_run_the_full_tier() -> None:
-    # The expensive tier must be reachable without a hand dispatch: main
-    # pushes and a nightly cron both run every validation lane (selector
-    # returns full), while PR runs stay minimal. Pushes also refresh both
-    # remote cache families through the build-only, push-only writer jobs.
+def test_schedule_runs_the_full_tier_and_main_pushes_write_the_cache() -> None:
+    # The expensive tier must be reachable without a hand dispatch: a nightly
+    # cron runs every validation lane. Main pushes refresh the base cache family
+    # through the build-only, push-only writer job.
     jobs = CI["jobs"]
     on = CI.get("on") or CI[True]
     assert on["schedule"] and on["schedule"][0]["cron"]
@@ -179,7 +178,7 @@ def test_main_push_and_schedule_run_the_full_tier() -> None:
     )
     for name in validation:
         assert "event_name != 'push'" not in str(jobs[name].get("if", "")), name
-    for name in ("cache-writer", "cache-writer-linux"):
+    for name in ("cache-writer",):
         job = jobs[name]
         assert (
             job["if"] == "${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_cache_writer }}"

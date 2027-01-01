@@ -40,7 +40,6 @@ EXEMPT = frozenset(
         "End-of-queue cache janitor",
         "ci-pre / Cache janitor",
         "Cache writer (base zccache family)",
-        "Cache writer (linux-gate suffix)",
     }
 )
 BLOCKING = frozenset({"failure", "cancelled", "timed_out", "startup_failure", "action_required"})

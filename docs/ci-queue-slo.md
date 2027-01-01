@@ -86,14 +86,14 @@ as `ci/lint_no_macos_runners.py` enforces.
 
 ## CI tiers (soldr#3345)
 
-Main pushes and the nightly schedule run the full tier. Ordinary pull
-requests and merge-queue runs run the minimal gate: the stable CI
+The nightly schedule runs the full tier. Pull requests, merge-queue runs and
+main pushes run the minimal gate: the stable CI
 policy and Rust workspace status jobs, plus tier selection and queue timing.
 The `Rust workspace (locked tests)` job continues to run its locked tests, so
-minimal still checks executable code. No PR or merge-queue run builds the product
+minimal still checks executable code. No PR, merge-queue or main-push run builds the product
 (`GEN-047`, forge-ci/ci.yml#799): the compile proof is the `lint` job, whose
 `soldr lint` runs Clippy for every target in `[workspace.metadata.soldr].targets`.
-Linking is proved by the full tier (main pushes, nightly, and the release
+Linking is proved by the full tier (nightly, and the release
 candidate's `CI full <SHA>` dispatch) and again by `auto-release.yml`; a release
 publishes only when both pass. The `ci-test` and `ci-full` labels therefore do not
 raise a PR's tier on GitHub. They still do in a local `bosn ci run` replay.

@@ -1,4 +1,4 @@
-"""GEN-047 (forge-ci/ci.yml#799): no product build on a pull request or merge group.
+"""GEN-047 (forge-ci/ci.yml#799): no product build on a pull request, merge group or push.
 
 The expected job graph per event is evaluated from the real `ci.yml` job `if:`
 expressions against the typed plan, and `CI summary` must accept exactly the
@@ -22,8 +22,8 @@ JOBS = CI["jobs"]
 SHA = "a" * 40
 
 PRODUCT_BUILD = re.compile(r"uv build|\./install\b|soldr cargo build|--target ")
-# Push-only cache writers; a push is neither a pull request nor a merge group.
-CACHE_WRITERS = {"cache-writer", "cache-writer-linux"}
+# Compiles the test graph on main pushes to warm the PR rust lane; no product.
+CACHE_WRITERS = {"cache-writer"}
 PLAN_FLAG = re.compile(r"fromJSON\(needs\.select-tier\.outputs\.plan \|\| '\{\}'\)\.(run_\w+)")
 
 EVERY_LABEL = [{"name": name} for name in ("ci-full", "ci-test", "ci-widget")]
@@ -47,6 +47,8 @@ QUEUED_PLANS = [
     plan_for("pull_request", LABELLED_PR, widget=True),
     plan_for("merge_group", {}),
     plan_for("merge_group", {}, widget=True),
+    plan_for("push", {}),
+    plan_for("push", {}, widget=True),
 ]
 
 
@@ -70,7 +72,7 @@ def product_steps(plan) -> list[str]:
 
 
 @pytest.mark.parametrize("plan", QUEUED_PLANS)
-def test_pull_request_and_merge_group_plan_no_product_build(plan) -> None:
+def test_pr_merge_group_and_push_plan_no_product_build(plan) -> None:
     assert product_steps(plan) == []
 
 
@@ -83,11 +85,10 @@ def test_queued_events_do_not_allocate_a_runner_for_product_jobs(key: str) -> No
 @pytest.mark.parametrize(
     "plan",
     [
-        plan_for("push", {}),
         plan_for("schedule", {}),
         plan_for("workflow_dispatch", {}, tier="full"),
     ],
-    ids=["push", "schedule", "release-candidate"],
+    ids=["schedule", "release-candidate"],
 )
 def test_full_events_still_build_every_product(plan) -> None:
     built = {entry.split(":")[0] for entry in product_steps(plan)}
