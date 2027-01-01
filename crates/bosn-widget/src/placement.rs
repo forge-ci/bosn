@@ -10,20 +10,18 @@ use std::{
 };
 
 const READY: &str = "bosn-widget-corner-ready-v1";
+const PROBE_ACTION: &str = "bosn-widget-corner-probe-v1";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Query {
     Loaded,
     Pulse,
+    Probe,
 }
 
-async fn bus(query: Query) -> Option<String> {
-    let name = match query {
-        Query::Loaded => "bosn-widget-corner",
-        Query::Pulse => READY,
-    };
-    let output = kernal_api::run_bounded_command_async(
-        kernal_api::SpawnSpec::new("busctl").args([
+fn bus_args(query: Query) -> [&'static str; 9] {
+    match query {
+        Query::Loaded => [
             "--user",
             "--timeout=0.2",
             "call",
@@ -32,8 +30,36 @@ async fn bus(query: Query) -> Option<String> {
             "org.kde.kwin.Scripting",
             "isScriptLoaded",
             "s",
-            name,
-        ]),
+            "bosn-widget-corner",
+        ],
+        Query::Pulse => [
+            "--user",
+            "--timeout=0.2",
+            "call",
+            "org.kde.KWin",
+            "/Scripting",
+            "org.kde.kwin.Scripting",
+            "isScriptLoaded",
+            "s",
+            READY,
+        ],
+        Query::Probe => [
+            "--user",
+            "--timeout=0.2",
+            "call",
+            "org.kde.kglobalaccel",
+            "/component/kwin",
+            "org.kde.kglobalaccel.Component",
+            "invokeShortcut",
+            "s",
+            PROBE_ACTION,
+        ],
+    }
+}
+
+async fn bus(query: Query) -> Option<String> {
+    let output = kernal_api::run_bounded_command_async(
+        kernal_api::SpawnSpec::new("busctl").args(bus_args(query)),
         Duration::from_millis(250),
         512,
     )
@@ -92,8 +118,12 @@ where
     let Some(initial) = loaded(query(Query::Pulse).await) else {
         return Readiness::NoReply;
     };
-    // A cached marker is insufficient: require fresh execution after geometry
-    // readback. Every call is bounded; at most twelve pulse probes are issued.
+    if query(Query::Probe).await.is_none() {
+        return Readiness::NoReply;
+    }
+    // A cached marker is insufficient: trigger one on-demand probe (#940) and
+    // require fresh execution after geometry readback. Every call is bounded;
+    // at most twelve pulse probes are issued.
     for _ in 0..12 {
         kernal_api::async_engine::sleep(Duration::from_millis(100)).await;
         let Some(current) = loaded(query(Query::Pulse).await) else {
@@ -162,7 +192,7 @@ fn installed_configuration() -> bool {
 }
 
 /// How long a refusal is reused before KWin is probed again (#692). Every
-/// compact-window step asks; without this each one spawned up to fourteen
+/// compact-window step asks; without this each one spawned up to fifteen
 /// `busctl` calls and printed the same line, ~25,000 times an hour.
 const REFUSAL_TTL: Duration = Duration::from_secs(30);
 
@@ -263,19 +293,136 @@ mod tests {
             runtime.run(live_ready(false, |_| std::future::ready(None))),
             Readiness::Unavailable
         );
-        let mut pulse = false;
+        // #940: the script does not flip the marker while idle; only an
+        // explicit on-demand Query::Probe triggers a fresh transition.
+        let mut marker = false;
+        let mut probes = 0usize;
         let ready = runtime.run(live_ready(true, |query| {
-            let value = match query {
-                Query::Loaded => true,
-                Query::Pulse => {
-                    pulse = !pulse;
-                    pulse
+            let reply = match query {
+                Query::Loaded => Some("b true".into()),
+                Query::Pulse => Some(format!("b {marker}")),
+                Query::Probe => {
+                    probes += 1;
+                    marker = !marker;
+                    Some(String::new())
                 }
             };
-            std::future::ready(Some(format!("b {value}")))
+            std::future::ready(reply)
         }));
         assert_eq!(ready, Readiness::Ready);
         assert_eq!(ready.diagnostic(), None);
+        assert_eq!(probes, 1);
+    }
+
+    #[test]
+    fn on_demand_probe_dbus_contract() {
+        // #940: bus queries never mutate KWin's script registry; liveness is
+        // triggered on demand through kglobalaccel's invokeShortcut action.
+        assert_eq!(
+            bus_args(Query::Loaded),
+            [
+                "--user",
+                "--timeout=0.2",
+                "call",
+                "org.kde.KWin",
+                "/Scripting",
+                "org.kde.kwin.Scripting",
+                "isScriptLoaded",
+                "s",
+                "bosn-widget-corner",
+            ]
+        );
+        assert_eq!(
+            bus_args(Query::Pulse),
+            [
+                "--user",
+                "--timeout=0.2",
+                "call",
+                "org.kde.KWin",
+                "/Scripting",
+                "org.kde.kwin.Scripting",
+                "isScriptLoaded",
+                "s",
+                READY,
+            ]
+        );
+        assert_eq!(
+            bus_args(Query::Probe),
+            [
+                "--user",
+                "--timeout=0.2",
+                "call",
+                "org.kde.kglobalaccel",
+                "/component/kwin",
+                "org.kde.kglobalaccel.Component",
+                "invokeShortcut",
+                "s",
+                PROBE_ACTION,
+            ]
+        );
+    }
+
+    #[test]
+    fn on_demand_probe_failure_modes() {
+        let runtime = kernal_api::async_engine::RuntimeBuilder::current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // A failed probe invocation fails closed as NoReply without polling.
+        let mut pulse_reads = 0usize;
+        let probe_failed = runtime.run(live_ready(true, |query| {
+            let reply = match query {
+                Query::Loaded => Some("b true".into()),
+                Query::Pulse => {
+                    pulse_reads += 1;
+                    Some("b false".into())
+                }
+                Query::Probe => None,
+            };
+            std::future::ready(reply)
+        }));
+        assert_eq!(probe_failed, Readiness::NoReply);
+        assert_eq!(pulse_reads, 1);
+
+        // No probe is issued when unconfigured, unloaded, or lacking replies.
+        for (configured, loaded_reply, pulse_reply, expected) in [
+            (false, None, None, Readiness::Unavailable),
+            (true, Some("b false"), None, Readiness::Unavailable),
+            (true, None, None, Readiness::NoReply),
+            (true, Some("b true"), None, Readiness::NoReply),
+        ] {
+            let mut probed = false;
+            let actual = runtime.run(live_ready(configured, |query| {
+                let reply = match query {
+                    Query::Loaded => loaded_reply.map(str::to_owned),
+                    Query::Pulse => pulse_reply.map(str::to_owned),
+                    Query::Probe => {
+                        probed = true;
+                        Some(String::new())
+                    }
+                };
+                std::future::ready(reply)
+            }));
+            assert_eq!(actual, expected);
+            assert!(!probed);
+        }
+
+        // Loaded-but-stopped script: Probe succeeds on D-Bus, but marker never flips.
+        let mut stale_probes = 0usize;
+        let stale = runtime.run(live_ready(true, |query| {
+            let reply = match query {
+                Query::Loaded => Some("b true".into()),
+                Query::Pulse => Some("b false".into()),
+                Query::Probe => {
+                    stale_probes += 1;
+                    Some(String::new())
+                }
+            };
+            std::future::ready(reply)
+        }));
+        assert_eq!(stale, Readiness::StalePulse);
+        assert_eq!(stale_probes, 1);
     }
 
     #[test]

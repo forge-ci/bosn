@@ -21,7 +21,8 @@ function placeBubble(window) {
     };
     window.frameGeometry = expected;
     // KWin may apply geometry after the setter returns: report the readback
-    // and let the health timer decide whether a mismatch persists.
+    // and let the on-demand probe's single-shot retry decide whether a
+    // mismatch persists.
     const actual = window.frameGeometry;
     return actual.x === expected.x && actual.y === expected.y &&
         actual.width === expected.width && actual.height === expected.height;
@@ -57,22 +58,33 @@ workspace.windowRemoved.connect(placeAll);
 workspace.screensChanged.connect(placeAll);
 workspace.virtualScreenGeometryChanged.connect(placeAll);
 
-// A fresh marker transition proves this loaded script actually executes its
-// placement handler and reads the resulting geometry. Never run the marker:
-// it is an empty, compositor-owned script object used only for readiness.
+// On-demand readiness probe (#940): never run a background timer or mutate
+// KWin's script registry while idle. Only when bosn-widget invokes the probe
+// action do we re-apply placement and flip the synthetic marker once to prove
+// live execution and geometry readback (#484, #692). Never run the marker: it
+// is an empty, compositor-owned script object used only for readiness.
 const marker = "bosn-widget-corner-ready-v1";
+const probeAction = "bosn-widget-corner-probe-v1";
+const pendingWarnMs = 2000;
 let pulsePending = false;
-let pendingTicks = 0;
-// A failure withdraws readiness and backs off, doubling up to 60 s, instead of
-// stopping the timer: a transient compositor rejection heals on a later tick.
-// One diagnostic per transition into failure, one on recovery.
-const maxHoldTicks = 120;
+let pulseStartedAtMs = 0;
+let pendingReported = false;
+let retryPending = false;
+// A failure withholds marker transitions and backs off in wall-clock time,
+// doubling from 500 ms up to 60 s, without disabling readiness for the
+// session: a transient compositor rejection heals on the first probe after
+// cooldown (#692). One diagnostic per transition into failure, one on recovery.
+const baseHoldMs = 500;
+const maxHoldMs = 60000;
 let failures = 0;
-let holdTicks = 0;
+let failedAtMs = 0;
+let holdMs = 0;
 let failing = false;
-let mismatchTicks = 0;
-const health = new QTimer();
-health.interval = 500;
+// Single-shot grace timer started only when an active probe sees a first
+// geometry readback mismatch (asynchronous placement). Inactive while idle.
+const retry = new QTimer();
+retry.interval = 100;
+retry.singleShot = true;
 function reportReadiness(reason) {
     console.warn("bosn-widget-corner readiness: " + reason + "; run bosn widget install to reload the owned placement script");
 }
@@ -80,38 +92,22 @@ function failReadiness(reason) {
     if (!failing) reportReadiness(reason);
     failing = true;
     pulsePending = false;
-    holdTicks = Math.min(maxHoldTicks, Math.pow(2, failures));
+    pendingReported = false;
+    failedAtMs = Date.now();
+    holdMs = Math.min(maxHoldMs, baseHoldMs * Math.pow(2, failures));
     failures++;
 }
 function recovered() {
     if (failing) console.warn("bosn-widget-corner readiness: recovered");
     failing = false;
     failures = 0;
+    failedAtMs = 0;
+    holdMs = 0;
 }
-health.timeout.connect(function () {
-    if (pulsePending) {
-        // KWin omits the callback on D-Bus errors. Report once per pending
-        // request, without overlapping it or changing click-time deadlines.
-        pendingTicks++;
-        if (pendingTicks === 4) reportReadiness("D-Bus callback pending");
-        return;
-    }
-    if (holdTicks > 0) { holdTicks--; return; }
-    let applied;
-    try { applied = placeAll(); } catch (error) { applied = false; mismatchTicks = 1; }
-    if (!applied) {
-        // One tick of grace for asynchronous placement; a mismatch on two
-        // consecutive ticks is a rejection. Withdraw the marker so the widget
-        // refuses the compact panel while placement is not proven.
-        if (++mismatchTicks < 2) return;
-        mismatchTicks = 0;
-        failReadiness("geometry readback rejected");
-        callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", marker);
-        return;
-    }
-    mismatchTicks = 0;
+function pulseMarker() {
     pulsePending = true;
-    pendingTicks = 0;
+    pulseStartedAtMs = Date.now();
+    pendingReported = false;
     // Script restarts can leave the empty marker loaded. Query compositor state
     // each time; a local toggle also races KWin's deferred script destruction.
     callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "isScriptLoaded", marker, function (present) {
@@ -120,6 +116,7 @@ health.timeout.connect(function () {
             const accepted = present ? result === true : typeof result === "number" && result >= 0;
             if (!accepted) { failReadiness(present ? "marker removal rejected" : "marker creation rejected"); return; }
             pulsePending = false;
+            pendingReported = false;
             recovered();
         }
         if (present) {
@@ -128,5 +125,50 @@ health.timeout.connect(function () {
             callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "/dev/null", marker, complete);
         }
     });
+}
+function verifyPlacement(isRetry) {
+    let applied;
+    let threw = false;
+    try { applied = placeAll(); } catch (error) { applied = false; threw = true; }
+    if (!applied) {
+        // One single-shot retry of grace for asynchronous placement; a second
+        // consecutive mismatch (or thrown error) is a rejection. Leave the
+        // marker unchanged so bosn-widget never mistakes a withdrawal for a
+        // fresh transition.
+        if (!isRetry && !threw) {
+            retryPending = true;
+            retry.start();
+            return;
+        }
+        failReadiness("geometry readback rejected");
+        return;
+    }
+    pulseMarker();
+}
+retry.timeout.connect(function () {
+    retry.stop();
+    if (!retryPending) return;
+    retryPending = false;
+    verifyPlacement(true);
 });
-health.start();
+function probeReadiness() {
+    const now = Date.now();
+    if (pulsePending) {
+        // KWin omits the callback on D-Bus errors. Report once per pending
+        // request once 2 s have elapsed, without overlapping it or changing
+        // click-time deadlines.
+        const elapsed = now - pulseStartedAtMs;
+        if (!pendingReported && (elapsed >= pendingWarnMs || elapsed < 0)) {
+            pendingReported = true;
+            reportReadiness("D-Bus callback pending");
+        }
+        return;
+    }
+    if (retryPending) return;
+    if (holdMs > 0) {
+        const sinceFailure = now - failedAtMs;
+        if (sinceFailure >= 0 && sinceFailure < holdMs) return;
+    }
+    verifyPlacement(false);
+}
+registerShortcut(probeAction, "Bosn widget corner readiness probe", "", probeReadiness);
