@@ -384,26 +384,7 @@ pub(crate) async fn verify_configuration<E: SetupEnsureEngine>(
     deadline: &Deadline,
     request: &SetupEnsureRequest<'_>,
 ) -> Result<(), SetupEnsureError> {
-    let response = invoke(
-        engine,
-        SetupEnsureCommand::ImageInspect {
-            image_identity: expected.image_identity.clone(),
-        },
-        deadline,
-        request,
-    )
-    .await?;
-    let SetupEnsureResponse::Command(result) = response else {
-        return Err(SetupEnsureError::EngineProtocol(
-            "image configuration observation protocol mismatch",
-        ));
-    };
-    if !result.ok() {
-        return Err(SetupEnsureError::EngineProtocol(
-            "private image configuration inspect failed",
-        ));
-    }
-    let image = crate::creation::bounded_json(&result.stdout).map_err(|_| fail!())?;
+    let image = inspect_image(engine, expected, deadline, request).await?;
     verify_actual_configuration(observed, expected, &image)?;
     for volume in &expected.volumes {
         let response = invoke(
@@ -516,7 +497,9 @@ fn scalar(value: Option<&serde_json::Value>) -> Result<String, SetupEnsureError>
     }
 }
 
-fn volume_keys(value: Option<&serde_json::Value>) -> Result<BTreeSet<String>, SetupEnsureError> {
+pub(super) fn volume_keys(
+    value: Option<&serde_json::Value>,
+) -> Result<BTreeSet<String>, SetupEnsureError> {
     use serde_json::Value;
     match value {
         None | Some(Value::Null) => Ok(BTreeSet::new()),
@@ -586,23 +569,10 @@ pub(crate) fn verify_actual_configuration(
             return Err(fail!());
         }
     }
-    // Every inherited VOLUME must be overridden by an explicit verified
-    // attachment (notably dockurr's /storage). Never accept anonymous storage.
-    let inherited_volumes = volume_keys(base.get("Volumes"))?;
-    if volume_keys(config.get("Volumes"))? != inherited_volumes {
+    if volume_keys(config.get("Volumes"))? != volume_keys(base.get("Volumes"))? {
         return Err(fail!());
     }
-    for target in inherited_volumes {
-        if !expected.mounts.iter().any(|m| m.target == target)
-            && !expected.volumes.iter().any(|v| v.target == target)
-            && !expected.tmpfs.iter().any(|m| m.target == target)
-            && expected.host_docker_socket.as_ref().is_none_or(|s| {
-                s.target != target && s.proxy_dir.as_deref() != Some(target.as_str())
-            })
-        {
-            return Err(fail!());
-        }
-    }
+    verify_image_volumes(expected, image)?;
     let mut environment = BTreeMap::new();
     for item in strings(base.get("Env"))? {
         let (key, value) = item.split_once('=').ok_or_else(|| fail!())?;

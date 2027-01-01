@@ -7,6 +7,7 @@ use std::{
 
 use super::*;
 use kernal_api::async_engine::{CancellationSource, RuntimeBuilder, channel};
+mod image_volumes;
 mod macos_guest;
 mod output_limits;
 mod ports;
@@ -20,6 +21,7 @@ struct FakeEngine {
     calls: Mutex<Vec<SetupEnsureCommand>>,
     results: Mutex<VecDeque<Result<SetupEnsureResponse, CommandError>>>,
     created: Mutex<Option<serde_json::Value>>,
+    image_volumes: serde_json::Value,
 }
 
 impl FakeEngine {
@@ -30,6 +32,7 @@ impl FakeEngine {
             calls: Mutex::new(Vec::new()),
             results: Mutex::new(results.into_iter().collect()),
             created: Mutex::new(None),
+            image_volumes: serde_json::Value::Null,
         }
     }
 }
@@ -47,9 +50,11 @@ impl SetupEnsureEngine for FakeEngine {
         self.calls.lock().unwrap().push(command);
         let command = self.calls.lock().unwrap().last().unwrap().clone();
         if matches!(command, SetupEnsureCommand::ImageInspect { .. }) {
+            let mut image = fixture_image();
+            image["Config"]["Volumes"] = self.image_volumes.clone();
             return ready(Ok(SetupEnsureResponse::Command(result(
                 0,
-                serde_json::to_vec(&fixture_image()).unwrap(),
+                serde_json::to_vec(&image).unwrap(),
                 [],
             ))));
         }
@@ -499,7 +504,7 @@ fn absent_container_is_created_then_started_with_only_plan_data() {
         }
     );
     let calls = engine.calls.lock().unwrap().clone();
-    assert_eq!(calls.len(), 5);
+    assert_eq!(calls.len(), 6);
     // #643: the app container is created at Bosn's low CPU weight.
     let low = bosn_engine::LOW_CPU_PRIORITY_ARG.to_owned();
     assert!(calls.iter().any(|call| call.docker_args().contains(&low)));
@@ -507,7 +512,7 @@ fn absent_container_is_created_then_started_with_only_plan_data() {
         matches!(&calls[0], SetupEnsureCommand::Inspect { container_name } if container_name == &setup_container_name(&plan, &workspace, &image).unwrap())
     );
     assert_eq!(
-        calls[4],
+        calls[5],
         SetupEnsureCommand::Start {
             container_name: setup_container_name(&plan, &workspace, &image).unwrap()
         }
@@ -520,7 +525,7 @@ fn absent_container_is_created_then_started_with_only_plan_data() {
         command,
         labels,
         ..
-    } = &calls[1]
+    } = &calls[2]
     else {
         panic!("expected create")
     };
@@ -917,6 +922,7 @@ fn cancellation_deadline_output_and_nonzero_never_continue_to_mutation() {
         failed.calls.lock().unwrap().as_slice(),
         [
             SetupEnsureCommand::Inspect { .. },
+            SetupEnsureCommand::ImageInspect { .. },
             SetupEnsureCommand::Create { .. }
         ]
     ));

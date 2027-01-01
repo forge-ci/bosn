@@ -103,6 +103,18 @@ async fn control(engine: &DockerEngine, args: Vec<String>) -> Result<CommandResu
         .map_err(|e| e.to_string())
 }
 
+/// Remove one task container together with the anonymous volumes Docker made
+/// for its image's `VOLUME` paths: they live exactly as long as the task, and
+/// nothing else would ever reclaim them (#957). Named volumes are kept.
+fn removal_argv(id: String, force: bool) -> Vec<String> {
+    let mut argv = vec!["container".into(), "rm".into(), "--volumes".into()];
+    if force {
+        argv.push("--force".into());
+    }
+    argv.push(id);
+    argv
+}
+
 async fn inspect(engine: &DockerEngine, name: &str) -> Result<Option<Inspection>, String> {
     let result = control(
         engine,
@@ -158,8 +170,7 @@ async fn clear_leftover(
         Leftover::Busy => Err(TaskContainerError::TaskContainerBusy(name.into(), None)),
         Leftover::Refuse => Err(TaskContainerError::TaskContainerForeign(name.into())),
         Leftover::Remove => {
-            let result =
-                control(engine, vec!["container".into(), "rm".into(), observed.id]).await?;
+            let result = control(engine, removal_argv(observed.id, false)).await?;
             if result.ok() || result.reports_missing() {
                 Ok(())
             } else if wait {
@@ -572,6 +583,18 @@ mod tests {
         assert_eq!(task_name("build", "/a"), task_name("build", "/a"));
         assert_ne!(task_name("build", "/a"), task_name("build", "/b"));
         assert!(task_name("build", "/a").starts_with("build-"));
+    }
+
+    #[test]
+    fn removing_a_task_container_takes_its_anonymous_volumes() {
+        assert_eq!(
+            removal_argv("id".into(), false),
+            ["container", "rm", "--volumes", "id"]
+        );
+        assert_eq!(
+            removal_argv("id".into(), true),
+            ["container", "rm", "--volumes", "--force", "id"]
+        );
     }
 
     #[test]

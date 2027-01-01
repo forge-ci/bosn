@@ -671,6 +671,10 @@ fn ensure_pipeline_does_not_reset_budget_and_never_mutates_after_prepare_or_owne
             )),
             Ok(bosn_setup::SetupEnsureResponse::Command(command_result(
                 0,
+                serde_json::to_vec(&image_config).unwrap(),
+            ))),
+            Ok(bosn_setup::SetupEnsureResponse::Command(command_result(
+                0,
                 format!("{TEST_CONTAINER_ID}\n"),
             ))),
             Ok(bosn_setup::SetupEnsureResponse::Inspection(

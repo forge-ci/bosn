@@ -767,7 +767,7 @@ fn an_object_that_vanished_before_the_read_does_not_refuse_the_pass() {
     assert_eq!(outcome.summary.removed, 1, "{:?}", outcome.summary);
     assert_eq!(outcome.summary.failed, 0, "{:?}", outcome.summary);
     let removed = std::fs::read_to_string(fake.join("rm-argv")).expect("one removal");
-    assert_eq!(removed.trim(), "rm fake-container-id");
+    assert_eq!(removed.trim(), "rm -v fake-container-id");
 }
 
 /// #550: a candidate that disappears before its re-check reached the desired state. It is
@@ -850,7 +850,7 @@ fn containers_and_volumes_are_measured_so_a_byte_ceiling_can_remove_them() {
     assert_eq!(outcome.summary.removed, 2, "{:?}", outcome.summary);
     assert_eq!(outcome.summary.removed_bytes, 4_096 + 2_000_000_000);
     let removed = std::fs::read_to_string(fake.join("rm-argv")).expect("removals");
-    assert_eq!(removed, "rm fake-container-id\nvolume rm bosn-v-owned\n");
+    assert_eq!(removed, "rm -v fake-container-id\nvolume rm bosn-v-owned\n");
 }
 
 /// #545: a kept object always says why, and only actionable reasons earn a log line.

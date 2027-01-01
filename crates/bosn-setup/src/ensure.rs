@@ -34,11 +34,13 @@ macro_rules! fail {
 
 mod checks;
 mod derive;
+mod image_volumes;
 mod ports;
 mod seed_labels;
 use checks::*;
 use derive::*;
 pub use derive::{setup_container_name, verify_setup_observation};
+use image_volumes::*;
 pub use ports::SetupPortFailure;
 
 /// Stamped on every setup container and volume; no registry id rides with it.
@@ -406,6 +408,12 @@ pub enum SetupEnsureError {
     InvalidRequest(&'static str),
     #[error("existing container is not the expected Bosn-managed setup app")]
     OwnershipMismatch,
+    /// Docker would back these image `VOLUME` paths with anonymous volumes,
+    /// which Bosn cannot own. Refused before anything is created.
+    #[error(
+        "the image declares VOLUME {paths}, which is not mounted; Docker would store it in an anonymous volume Bosn cannot track. To fix it, {remedy}"
+    )]
+    UndeclaredImageVolume { paths: String, remedy: String },
     #[error("setup app ensure was cancelled")]
     Cancelled,
     #[error("setup app ensure exceeded its deadline")]
@@ -543,6 +551,8 @@ async fn ensure_setup_app_once<E: SetupEnsureEngine>(
             running: true,
         });
     }
+
+    require_declared(engine, &derived, &deadline, request).await?;
 
     // The daemon wrote durable volume intents before this primitive was
     // invoked. A matching existing container has now passed actual mount and

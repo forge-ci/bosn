@@ -611,10 +611,10 @@ fn remove_owned(
     let options = RunOptions::bounded(RETENTION_REMOVAL_DEADLINE, RETENTION_REMOVAL_OUTPUT_LIMIT);
     let argv: Vec<std::borrow::Cow<'_, str>> = match candidate.kind {
         // No `-f`: a container can start between the re-check and this call, and forcing it
-        // would kill live work this pass never looked at. A plain `rm` already removes an
-        // already-stopped container, and refuses a running one, which the caller reports as a
-        // failure and moves on from.
-        ResourceKind::Container => vec!["rm".into(), candidate.id.as_str().into()],
+        // would kill live work this pass never looked at. Without it a running container is
+        // refused, which the caller reports as a failure and moves on from. `-v` takes only the
+        // anonymous volumes of the image's `VOLUME` paths (#957); named ones stay.
+        ResourceKind::Container => vec!["rm".into(), "-v".into(), candidate.id.as_str().into()],
         ResourceKind::Volume => vec!["volume".into(), "rm".into(), candidate.id.as_str().into()],
         ResourceKind::Network => vec!["network".into(), "rm".into(), candidate.id.as_str().into()],
         ResourceKind::Image => images::removal_argv(engine, &candidate.id, pulled),
