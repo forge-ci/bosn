@@ -26,8 +26,9 @@ use kernal_api::{
 
 mod materialize;
 pub use materialize::{
-    MAX_ASSET_RECEIPT_BYTES, ManifestBuildEntry, MaterializedAsset, MaterializedSetupPlan,
-    MaterializedSetupSource, SetupAssetStore, SetupMaterializeError,
+    MAX_ASSET_RECEIPT_BYTES, MAX_CONTEXT_FILE_BYTES, MAX_CONTEXT_TOTAL_BYTES, ManifestBuildEntry,
+    MaterializedAsset, MaterializedSetupPlan, MaterializedSetupSource, SetupAssetStore,
+    SetupMaterializeError,
 };
 
 mod plan;

@@ -355,6 +355,17 @@ fn manifest_dockerfile_plan_materializes_one_selected_context_and_rolls_generati
     );
 }
 
+/// #958: whatever the collector accepts can also be materialized.
+#[test]
+fn materialization_limits_match_the_context_collector() {
+    let collector = CollectorLimits::default();
+    assert_eq!(collector.max_file_bytes, bosn_setup::MAX_CONTEXT_FILE_BYTES);
+    assert_eq!(
+        collector.max_total_bytes,
+        bosn_setup::MAX_CONTEXT_TOTAL_BYTES
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn manifest_dockerfile_plan_refuses_links_until_kernel_can_create_them_and_preserves_empty_directories()
@@ -388,10 +399,14 @@ fn manifest_dockerfile_plan_refuses_links_until_kernel_can_create_them_and_prese
         .enable_all()
         .build()
         .unwrap();
+    let refused = match runtime.run(manifest_stack_setup_plan_at(&request, Some(&state))) {
+        Err(error) => error,
+        Ok(_) => panic!("a selected symlink is refused"),
+    };
+    // #958: the refusal carries its reason and the entry it is about.
     assert!(
-        runtime
-            .run(manifest_stack_setup_plan_at(&request, Some(&state)))
-            .is_err()
+        refused.contains("materialization was refused: \"link\" is a symlink"),
+        "{refused}"
     );
     std::fs::remove_file(workspace.join("link")).unwrap();
     std::fs::create_dir(workspace.join("empty")).unwrap();

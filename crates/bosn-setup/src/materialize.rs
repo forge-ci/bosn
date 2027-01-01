@@ -29,7 +29,17 @@ use kernal_api::{
 use crate::{ResolvedSetupDocument, SetupProvenance};
 
 /// Maximum receipt size, independently bounded from a setup document.
-pub const MAX_ASSET_RECEIPT_BYTES: usize = 32 * 1024;
+///
+/// It bounds how much an untrusted on-disk receipt can make Bosn read. At
+/// roughly 100 bytes an entry it admits about 40,000 files.
+pub const MAX_ASSET_RECEIPT_BYTES: usize = 4 * 1024 * 1024;
+/// Largest file of a manifest build context, and largest whole context.
+///
+/// Equal to the context collector's defaults (`CollectorLimits`), so a context
+/// it accepted is not refused here (#958). Companion files written inside a
+/// setup document keep their own, smaller `MAX_COMPANION_FILE_BYTES`.
+pub const MAX_CONTEXT_FILE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_CONTEXT_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 const ASSET_DIRECTORY: &str = "setup-assets";
 const RECEIPT_NAME: &str = ".bosn-materialization-v1";
 const LOCK_NAME: &str = ".bosn-materialization.lock";
@@ -155,7 +165,7 @@ impl SetupAssetStore {
     ) -> Result<PathBuf, SetupMaterializeError> {
         let content_hash = validated_content_hash(content_sha256)?;
         if !valid_relative_asset_path(dockerfile) {
-            return Err(SetupMaterializeError::InvalidAssetPath);
+            return Err(invalid_path(dockerfile));
         }
         let mut expected = Vec::with_capacity(entries.len());
         let mut paths = BTreeSet::new();
@@ -166,7 +176,7 @@ impl SetupAssetStore {
                 || matches!(path, RECEIPT_NAME | LOCK_NAME)
                 || !paths.insert(path.to_owned())
             {
-                return Err(SetupMaterializeError::InvalidAssetPath);
+                return Err(invalid_path(path));
             }
             match entry {
                 ManifestBuildEntry::File {
@@ -174,14 +184,13 @@ impl SetupAssetStore {
                     executable,
                     ..
                 } => {
-                    if content.len() > MAX_COMPANION_FILE_BYTES {
-                        return Err(SetupMaterializeError::InvalidAssetPath);
-                    }
-                    total = total
-                        .checked_add(content.len())
-                        .ok_or(SetupMaterializeError::InvalidAssetPath)?;
-                    if total > 64 * 1024 * 1024 {
-                        return Err(SetupMaterializeError::InvalidAssetPath);
+                    within_file_limit(path, content.len(), MAX_CONTEXT_FILE_BYTES)?;
+                    total = total.saturating_add(content.len());
+                    if total > MAX_CONTEXT_TOTAL_BYTES {
+                        return Err(SetupMaterializeError::ContextTooLarge {
+                            path: path.into(),
+                            limit: MAX_CONTEXT_TOTAL_BYTES,
+                        });
                     }
                     let mut asset = ExpectedAsset::file(path, content.clone());
                     asset.executable = *executable;
@@ -192,12 +201,17 @@ impl SetupAssetStore {
                 }
                 ManifestBuildEntry::Symlink { target, .. } => {
                     if !safe_link_target(path, target) {
-                        return Err(SetupMaterializeError::InvalidAssetPath);
+                        return Err(SetupMaterializeError::UnsafeLink {
+                            path: path.into(),
+                            target: target.clone(),
+                        });
                     }
                     // Pinned kernal-api can observe links but has no public
                     // capability to create one below a private root. Do not
                     // bypass Bosn's OS facade boundary with std::fs here.
-                    return Err(SetupMaterializeError::SymlinkCreationUnavailable);
+                    return Err(SetupMaterializeError::SymlinkCreationUnavailable {
+                        path: path.into(),
+                    });
                 }
             }
         }
@@ -208,7 +222,7 @@ impl SetupAssetStore {
                 ..
             })
         ) {
-            return Err(SetupMaterializeError::InvalidAssetPath);
+            return Err(invalid_path(dockerfile));
         }
         expected.sort_by(|left, right| left.relative.cmp(&right.relative));
         self.materialize_expected_assets(&content_hash, &expected, dockerfile)
@@ -220,26 +234,31 @@ impl SetupAssetStore {
         expected: &[ExpectedAsset],
         dockerfile: &str,
     ) -> Result<PathBuf, SetupMaterializeError> {
+        // Every refusal that depends only on the input precedes the first write:
+        // a directory left without a receipt would refuse the next attempt too.
+        let receipt = receipt_bytes(content_hash, dockerfile, expected)?;
         let asset_root = self.directory.join(content_hash);
         let created = ensure_private_directory(&asset_root)?;
         let lock_path = asset_root.join(LOCK_NAME);
         let lock = fs::open_lock_file(&lock_path).map_err(SetupMaterializeError::Filesystem)?;
         let _lock = fs::lock_exclusive(&lock).map_err(SetupMaterializeError::Filesystem)?;
 
-        let receipt = receipt_bytes(content_hash, dockerfile, expected)?;
         let receipt_path = asset_root.join(RECEIPT_NAME);
         match fs::context_path_metadata_no_follow(&receipt_path) {
             Ok(metadata) if metadata.kind == fs::ContextPathKind::RegularFile => {
                 verify_complete_assets(&asset_root, expected, &receipt)?;
             }
             Ok(_) => return Err(SetupMaterializeError::ExistingAssetsConflict),
-            Err(error) if error.kind() == io::ErrorKind::NotFound && created => {
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && (created || holds_only_lock(&asset_root)?) =>
+            {
                 write_expected_assets(&asset_root, expected)?;
                 atomic_write_new(&receipt_path, &receipt)?;
                 fs::sync_directory(&asset_root).map_err(SetupMaterializeError::Filesystem)?;
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(SetupMaterializeError::IncompleteAssets);
+                return Err(SetupMaterializeError::IncompleteAssets(asset_root));
             }
             Err(error) => return Err(SetupMaterializeError::Filesystem(error)),
         }
@@ -312,19 +331,73 @@ pub enum SetupMaterializeError {
     InvalidWorkspace,
     #[error("setup provenance content hash is invalid")]
     InvalidContentHash,
-    #[error("setup generated asset path is invalid")]
-    InvalidAssetPath,
+    #[error("asset path {0:?} is unsafe, reserved, repeated or missing")]
+    InvalidAssetPath(String),
+    #[error("{path:?} is {size} bytes; the limit is {limit} bytes per file")]
+    FileTooLarge {
+        path: String,
+        size: usize,
+        limit: usize,
+    },
+    #[error(
+        "the build context passes the {limit}-byte total limit at {path:?}; add a .dockerignore or COPY less"
+    )]
+    ContextTooLarge { path: String, limit: usize },
+    #[error(
+        "the build context has too many entries: {entries} need a {size}-byte receipt and the limit is {limit} bytes; add a .dockerignore or COPY less"
+    )]
+    ReceiptTooLarge {
+        entries: usize,
+        size: usize,
+        limit: usize,
+    },
+    #[error("{path:?} is a symlink to {target:?}, outside the build context")]
+    UnsafeLink { path: String, target: String },
     #[error("existing setup assets conflict with the validated receipt")]
     ExistingAssetsConflict,
-    #[error("existing setup assets are incomplete and were not repaired")]
-    IncompleteAssets,
+    #[error("existing setup assets in {0:?} are incomplete and were not repaired")]
+    IncompleteAssets(PathBuf),
     /// The pinned kernal-api revision has no public, safe private-root link
     /// creation facade. Manifest link transport must remain fail-closed until
     /// that facade exists.
-    #[error("kernal-api does not provide safe private-root symlink creation")]
-    SymlinkCreationUnavailable,
-    #[error("setup asset filesystem operation failed")]
+    #[error(
+        "{path:?} is a symlink, which Bosn cannot copy into a build context; replace it with a regular file or exclude it in .dockerignore"
+    )]
+    SymlinkCreationUnavailable { path: String },
+    #[error("setup asset filesystem operation failed: {0}")]
     Filesystem(io::Error),
+}
+
+fn invalid_path(path: impl Into<String>) -> SetupMaterializeError {
+    SetupMaterializeError::InvalidAssetPath(path.into())
+}
+
+fn invalid_host_path(path: &Path) -> SetupMaterializeError {
+    invalid_path(path.to_string_lossy())
+}
+
+fn within_file_limit(path: &str, size: usize, limit: usize) -> Result<(), SetupMaterializeError> {
+    if size > limit {
+        return Err(SetupMaterializeError::FileTooLarge {
+            path: path.into(),
+            size,
+            limit,
+        });
+    }
+    Ok(())
+}
+
+/// Whether an attempt stopped before its first asset: the root holds nothing
+/// but Bosn's own lock file, which the caller holds. There is no content to
+/// repair or overwrite, so the attempt can simply start again.
+fn holds_only_lock(asset_root: &Path) -> Result<bool, SetupMaterializeError> {
+    for entry in fs::DirectoryWalk::new(asset_root.to_path_buf()).walk() {
+        let entry = entry.map_err(SetupMaterializeError::Filesystem)?;
+        if entry.depth() > 0 && entry.path() != asset_root.join(LOCK_NAME) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn validate_workspace(path: &Path) -> Result<PathBuf, SetupMaterializeError> {
@@ -416,9 +489,7 @@ fn expected_assets(
     dockerfile: &str,
     files: &[bosn_core::CompanionFile],
 ) -> Result<Vec<ExpectedAsset>, SetupMaterializeError> {
-    if dockerfile.len() > MAX_INLINE_DOCKERFILE_BYTES {
-        return Err(SetupMaterializeError::ExistingAssetsConflict);
-    }
+    within_file_limit("Dockerfile", dockerfile.len(), MAX_INLINE_DOCKERFILE_BYTES)?;
     let mut output = vec![ExpectedAsset {
         relative: "Dockerfile".into(),
         kind: ExpectedAssetKind::File(dockerfile.as_bytes().to_vec()),
@@ -426,12 +497,12 @@ fn expected_assets(
     }];
     let mut names = BTreeSet::from(["Dockerfile".to_owned()]);
     for file in files {
-        if file.content.len() > MAX_COMPANION_FILE_BYTES
-            || !valid_relative_asset_path(&file.path)
+        within_file_limit(&file.path, file.content.len(), MAX_COMPANION_FILE_BYTES)?;
+        if !valid_relative_asset_path(&file.path)
             || matches!(file.path.as_str(), RECEIPT_NAME | LOCK_NAME)
             || !names.insert(file.path.clone())
         {
-            return Err(SetupMaterializeError::InvalidAssetPath);
+            return Err(invalid_path(file.path.as_str()));
         }
         output.push(ExpectedAsset {
             relative: file.path.clone(),
@@ -543,7 +614,11 @@ fn receipt_bytes(
         }
     }
     if receipt.len() > MAX_ASSET_RECEIPT_BYTES {
-        return Err(SetupMaterializeError::ExistingAssetsConflict);
+        return Err(SetupMaterializeError::ReceiptTooLarge {
+            entries: expected.len(),
+            size: receipt.len(),
+            limit: MAX_ASSET_RECEIPT_BYTES,
+        });
     }
     Ok(receipt)
 }
@@ -556,9 +631,7 @@ fn write_expected_assets(
         let path = asset_path(asset_root, &asset.relative)?;
         match &asset.kind {
             ExpectedAssetKind::File(content) => {
-                let parent = path
-                    .parent()
-                    .ok_or(SetupMaterializeError::InvalidAssetPath)?;
+                let parent = path.parent().ok_or_else(|| invalid_host_path(&path))?;
                 ensure_asset_parent(asset_root, parent)?;
                 atomic_write_new(&path, content)?;
                 if asset.executable {
@@ -570,7 +643,9 @@ fn write_expected_assets(
                 ensure_asset_parent(asset_root, &path)?;
             }
             ExpectedAssetKind::Symlink(_) => {
-                return Err(SetupMaterializeError::SymlinkCreationUnavailable);
+                return Err(SetupMaterializeError::SymlinkCreationUnavailable {
+                    path: asset.relative.clone(),
+                });
             }
         }
     }
@@ -588,11 +663,11 @@ fn execute_bit_matches(path: &Path, executable: bool) -> Result<bool, SetupMater
 
 fn asset_path(asset_root: &Path, relative: &str) -> Result<PathBuf, SetupMaterializeError> {
     if !valid_relative_asset_path(relative) {
-        return Err(SetupMaterializeError::InvalidAssetPath);
+        return Err(invalid_path(relative));
     }
     let path = asset_root.join(relative);
     if !path.starts_with(asset_root) {
-        return Err(SetupMaterializeError::InvalidAssetPath);
+        return Err(invalid_path(relative));
     }
     Ok(path)
 }
@@ -600,11 +675,11 @@ fn asset_path(asset_root: &Path, relative: &str) -> Result<PathBuf, SetupMateria
 fn ensure_asset_parent(asset_root: &Path, parent: &Path) -> Result<(), SetupMaterializeError> {
     let relative = parent
         .strip_prefix(asset_root)
-        .map_err(|_| SetupMaterializeError::InvalidAssetPath)?;
+        .map_err(|_| invalid_host_path(parent))?;
     let mut current = asset_root.to_path_buf();
     for component in relative.components() {
         let Component::Normal(component) = component else {
-            return Err(SetupMaterializeError::InvalidAssetPath);
+            return Err(invalid_host_path(parent));
         };
         current.push(component);
         ensure_private_directory(&current)?;
@@ -613,9 +688,7 @@ fn ensure_asset_parent(asset_root: &Path, parent: &Path) -> Result<(), SetupMate
 }
 
 fn atomic_write_new(path: &Path, bytes: &[u8]) -> Result<(), SetupMaterializeError> {
-    let parent = path
-        .parent()
-        .ok_or(SetupMaterializeError::InvalidAssetPath)?;
+    let parent = path.parent().ok_or_else(|| invalid_host_path(path))?;
     match fs::context_path_metadata_no_follow(path) {
         Ok(metadata) if metadata.kind == fs::ContextPathKind::RegularFile => {
             let existing = fs::read_private_regular_file_bounded(path, bytes.len())
@@ -632,7 +705,7 @@ fn atomic_write_new(path: &Path, bytes: &[u8]) -> Result<(), SetupMaterializeErr
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or(SetupMaterializeError::InvalidAssetPath)?;
+        .ok_or_else(|| invalid_host_path(path))?;
     for attempt in 0..TEMPORARY_ATTEMPTS {
         let temporary = parent.join(format!(".{name}.bosn-{attempt}"));
         let mut file = match fs::create_private_file(&temporary) {
@@ -821,7 +894,7 @@ pub(crate) fn verify_materialized_assets(
             'F' | 'X' => {
                 allowed_files.insert(relative.clone());
                 let path = asset_path(asset_root, relative)?;
-                let bytes = fs::read_private_regular_file_bounded(&path, MAX_COMPANION_FILE_BYTES)
+                let bytes = fs::read_private_regular_file_bounded(&path, MAX_CONTEXT_FILE_BYTES)
                     .map_err(|_| SetupMaterializeError::ExistingAssetsConflict)?;
                 if sha256_bytes(&bytes).to_hex() != *value
                     || !execute_bit_matches(&path, *kind == 'X')?
