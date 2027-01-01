@@ -87,7 +87,7 @@ fn invalid_companion_paths_fail_before_asset_root_creation() {
     document.document.files[0].path = "../escape".into();
     assert!(matches!(
         store.materialize(&document, &workspace),
-        Err(SetupMaterializeError::InvalidAssetPath)
+        Err(SetupMaterializeError::InvalidAssetPath(_))
     ));
     let mut cursor = fs::DirectoryCursor::open(store.directory()).unwrap();
     assert!(cursor.next_entry().unwrap().is_none());
@@ -101,7 +101,7 @@ fn reserved_or_cross_platform_ambiguous_asset_paths_are_refused() {
         document.document.files[0].path = path.into();
         assert!(matches!(
             store.materialize(&document, &workspace),
-            Err(SetupMaterializeError::InvalidAssetPath)
+            Err(SetupMaterializeError::InvalidAssetPath(_))
         ));
     }
     let mut cursor = fs::DirectoryCursor::open(store.directory()).unwrap();
@@ -187,8 +187,11 @@ fn manifest_context_keeps_a_files_execute_bit_and_stays_private() {
 fn manifest_context_rejects_escaping_links_and_fails_closed_without_kernel_creation() {
     let (_temp, store, _workspace) = store_and_workspace();
     for (target, expected) in [
-        ("../outside", SetupMaterializeError::InvalidAssetPath),
-        ("payload", SetupMaterializeError::SymlinkCreationUnavailable),
+        (
+            "../outside",
+            r#""link" is a symlink to "../outside", outside"#,
+        ),
+        ("payload", r#""link" is a symlink, which Bosn cannot copy"#),
     ] {
         let result = store.materialize_manifest_context(
             DIGEST,
@@ -205,7 +208,8 @@ fn manifest_context_rejects_escaping_links_and_fails_closed_without_kernel_creat
                 },
             ],
         );
-        assert_eq!(result.unwrap_err().to_string(), expected.to_string());
+        let text = result.unwrap_err().to_string();
+        assert!(text.contains(expected), "{text}");
     }
 }
 
@@ -248,7 +252,7 @@ fn partial_or_tampered_existing_assets_are_refused() {
     atomic_write_new(&root.join("Dockerfile"), b"partial").unwrap();
     assert!(matches!(
         store.materialize(&document, &workspace),
-        Err(SetupMaterializeError::IncompleteAssets)
+        Err(SetupMaterializeError::IncompleteAssets(_))
     ));
 
     let alternate = resolved(
@@ -304,4 +308,93 @@ fn workspace_is_canonicalized_and_never_written() {
     );
     let mut cursor = fs::DirectoryCursor::open(&workspace).unwrap();
     assert!(cursor.next_entry().unwrap().is_none());
+}
+
+fn context_file(path: impl Into<String>, content: Vec<u8>) -> ManifestBuildEntry {
+    ManifestBuildEntry::File {
+        path: path.into(),
+        content,
+        executable: false,
+    }
+}
+
+/// #958: one bundled asset over 256 KiB, among more files than a 32 KiB
+/// receipt could list, is an ordinary application build context.
+#[test]
+fn manifest_context_accepts_an_ordinary_application_tree() {
+    let (_temp, store, _workspace) = store_and_workspace();
+    let mut entries = vec![
+        context_file("Dockerfile", b"FROM scratch\nCOPY . /app\n".to_vec()),
+        context_file("dist/bundle.js", vec![b'x'; 3 * 1024 * 1024]),
+    ];
+    entries.extend((0..400).map(|n| context_file(format!("src/module-{n}.py"), vec![b'#'; 8])));
+    let materialize = || store.materialize_manifest_context(DIGEST, "Dockerfile", &entries);
+    let root = materialize().unwrap();
+    assert!(verify_materialized_assets(DIGEST, &root).is_ok());
+    assert_eq!(materialize().unwrap(), root);
+}
+
+#[test]
+fn a_refused_manifest_context_names_the_file_and_the_limit() {
+    let (_temp, store, _workspace) = store_and_workspace();
+    let refusal = |mut entries: Vec<ManifestBuildEntry>| {
+        entries.push(context_file("Dockerfile", b"FROM scratch\n".to_vec()));
+        store
+            .materialize_manifest_context(DIGEST, "Dockerfile", &entries)
+            .unwrap_err()
+            .to_string()
+    };
+    let file = refusal(vec![context_file(
+        "app.tar",
+        vec![0; MAX_CONTEXT_FILE_BYTES + 1],
+    )]);
+    for expected in ["\"app.tar\"", "16777217 bytes", "16777216 bytes per file"] {
+        assert!(file.contains(expected), "{expected} missing from: {file}");
+    }
+    let total = refusal(
+        (0..5)
+            .map(|n| context_file(format!("part-{n}"), vec![0; MAX_CONTEXT_FILE_BYTES]))
+            .collect(),
+    );
+    assert!(
+        total.contains("67108864-byte total limit at \"part-4\""),
+        "{total}"
+    );
+    let path = refusal(vec![context_file("../escape", Vec::new())]);
+    assert!(path.contains("\"../escape\""), "{path}");
+}
+
+/// A refusal leaves nothing behind, so the next attempt reports the same
+/// reason instead of "incomplete".
+#[test]
+fn an_oversized_receipt_is_refused_before_anything_is_written() {
+    let (_temp, store, _workspace) = store_and_workspace();
+    let long = "d/".repeat(1_500);
+    let mut entries: Vec<_> = (0..1_500)
+        .map(|n| context_file(format!("{long}{n}"), Vec::new()))
+        .collect();
+    entries.push(context_file("Dockerfile", b"FROM scratch\n".to_vec()));
+    for _ in 0..2 {
+        assert!(matches!(
+            store.materialize_manifest_context(DIGEST, "Dockerfile", &entries),
+            Err(SetupMaterializeError::ReceiptTooLarge { entries: 1_501, limit, .. })
+                if limit == MAX_ASSET_RECEIPT_BYTES
+        ));
+    }
+    assert!(fs::context_path_metadata_no_follow(&store.directory().join(DIGEST)).is_err());
+}
+
+/// Daemons before #958 left a directory holding only the lock file when they
+/// refused a receipt. Nothing in it can be overwritten, so it is reused.
+#[test]
+fn an_attempt_that_stopped_before_its_first_asset_can_start_again() {
+    let (_temp, store, _workspace) = store_and_workspace();
+    let root = store.directory().join(DIGEST);
+    ipc::ensure_owner_private_directory(&root).unwrap();
+    drop(fs::open_lock_file(&root.join(LOCK_NAME)).unwrap());
+    let entries = [context_file("Dockerfile", b"FROM scratch\n".to_vec())];
+    store
+        .materialize_manifest_context(DIGEST, "Dockerfile", &entries)
+        .unwrap();
+    assert!(verify_materialized_assets(DIGEST, &root).is_ok());
 }

@@ -219,7 +219,7 @@ pub(crate) async fn manifest_stack_plan(
         })
         .await
         .map_err(|_| "manifest Dockerfile materialization stopped".to_owned())?
-        .map_err(|_| "manifest Dockerfile materialization was refused".to_owned())?;
+        .map_err(|error| format!("manifest Dockerfile materialization was refused: {error}"))?;
         (
             SetupSource::InlineDockerfile(build.dockerfile_text),
             SetupPlanAppSource::InlineDockerfile {
