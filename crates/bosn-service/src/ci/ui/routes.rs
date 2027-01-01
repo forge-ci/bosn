@@ -587,7 +587,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::cognitive_complexity, reason = "baseline, ci.yml#229")]
     fn writes_need_origin_and_unknown_inputs_are_refused() {
         let toggle = parse("POST", "/v1/widget/toggle", &[], "").unwrap();
         assert!(toggle.is_write(), "widget commands are writes");

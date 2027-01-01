@@ -16,7 +16,7 @@ pub struct SessionLease(Arc<AtomicUsize>);
 impl SessionLease {
     fn acquire(activity: Arc<AtomicUsize>) -> Option<Self> {
         activity
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < 4).then_some(n + 1)
             })
             .ok()

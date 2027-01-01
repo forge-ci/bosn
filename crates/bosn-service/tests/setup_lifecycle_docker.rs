@@ -14,11 +14,7 @@ use crate::support::setup_docker::*;
 /// ownership separately for each exact name.
 #[test]
 #[ignore = "requires a local Docker daemon and the pinned Alpine image"]
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::too_many_lines,
-    reason = "baseline, ci.yml#229"
-)]
+#[expect(clippy::too_many_lines, reason = "baseline, ci.yml#229")]
 fn live_docker_setup_gc_apply_removes_only_retired_generation() {
     let engine = DockerEngine::docker();
     let expected_image = pinned_alpine_identity(&engine);
