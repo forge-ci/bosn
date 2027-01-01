@@ -47,6 +47,7 @@ class CiPlanWire(TypedDict):
     run_cache_writer: bool
     run_cross_check: bool
     run_full: bool
+    run_product_builds: bool
     run_queue_janitor: bool
     run_tests: bool
     run_widget: bool
@@ -74,6 +75,7 @@ class CiPlan:
     run_cross_check: bool
     run_widget: bool
     run_cache_writer: bool
+    run_product_builds: bool
     is_pull_request: bool
     run_queue_janitor: bool
     candidate_sha: str
@@ -85,6 +87,7 @@ class CiPlan:
             "run_cache_writer": self.run_cache_writer,
             "run_cross_check": self.run_cross_check,
             "run_full": self.run_full,
+            "run_product_builds": self.run_product_builds,
             "run_queue_janitor": self.run_queue_janitor,
             "run_tests": self.run_tests,
             "run_widget": self.run_widget,
@@ -102,6 +105,40 @@ def parse_tier(raw: str) -> CiTier:  # stringly: edge
 
 def tier_wire(tier: CiTier) -> str:  # stringly: edge
     return tier.value
+
+
+def parse_plan_json(raw: str) -> CiPlan:  # stringly: edge
+    """Parse the `plan` job output back into a `CiPlan`; fail closed on anything else."""
+    parsed: object = json.loads(raw)
+    if not isinstance(parsed, Mapping):
+        raise ValueError("CI plan must be a JSON object")
+    wire = cast("Mapping[str, object]", parsed)
+
+    def flag(key: str) -> bool:
+        value = wire.get(key)
+        if not isinstance(value, bool):
+            raise ValueError(f"CI plan field {key} is not a boolean")
+        return value
+
+    plan = CiPlan(
+        tier=parse_tier(_str_field(wire, "tier")),
+        run_tests=flag("run_tests"),
+        run_full=flag("run_full"),
+        run_cross_check=flag("run_cross_check"),
+        run_widget=flag("run_widget"),
+        run_cache_writer=flag("run_cache_writer"),
+        run_product_builds=flag("run_product_builds"),
+        is_pull_request=flag("is_pull_request"),
+        run_queue_janitor=flag("run_queue_janitor"),
+        candidate_sha=_str_field(wire, "candidate_sha"),
+    )
+    if (
+        plan.run_tests != (plan.tier is not CiTier.MINIMAL)
+        or plan.run_full != (plan.tier is CiTier.FULL)
+        or ((plan.run_tests or plan.run_cross_check) and not plan.run_product_builds)
+    ):
+        raise ValueError(f"inconsistent CI plan: {raw}")
+    return plan
 
 
 def parse_event(raw: str) -> GithubEvent:  # stringly: edge
@@ -182,6 +219,7 @@ def select_tier(
     labels: frozenset[TierLabel],
     manual_tier: CiTier = CiTier.MINIMAL,
     manual_sha: str = "",
+    local_replay: bool = False,
 ) -> CiTier:
     if event is GithubEvent.WORKFLOW_DISPATCH:
         if manual_tier is CiTier.FULL and not re.fullmatch(r"[0-9a-fA-F]{40}", manual_sha):
@@ -191,7 +229,9 @@ def select_tier(
     # reached without a hand dispatch; PRs and the merge queue stay cheap.
     if event in (GithubEvent.PUSH, GithubEvent.SCHEDULE):
         return CiTier.FULL
-    if event is GithubEvent.PULL_REQUEST:
+    # GEN-047: a hosted PR never builds the product, whatever its labels. The
+    # labels raise the tier only in a local act replay (`bosn ci run --mode`).
+    if event is GithubEvent.PULL_REQUEST and local_replay:
         if TierLabel.CI_FULL in labels:
             return CiTier.FULL
         if TierLabel.CI_TEST in labels:
@@ -200,7 +240,19 @@ def select_tier(
 
 
 def has_widget_label(event: GithubEvent, labels: frozenset[TierLabel]) -> bool:
-    return event is GithubEvent.PULL_REQUEST and TierLabel.CI_WIDGET in labels
+    return event is GithubEvent.PULL_REQUEST and bool(
+        labels & {TierLabel.CI_WIDGET, TierLabel.CI_FULL}
+    )
+
+
+def selects_product_builds(event: GithubEvent, tier: CiTier) -> bool:
+    """GEN-047 (forge-ci/ci.yml#799): no product build on a PR or merge group.
+
+    A PR reaches a tier above minimal only in a local act replay.
+    """
+    if event is GithubEvent.MERGE_GROUP:
+        return False
+    return event is not GithubEvent.PULL_REQUEST or tier is not CiTier.MINIMAL
 
 
 def select(  # stringly: edge
@@ -270,12 +322,14 @@ def build_plan_from_event(
     manual_sha: str = "",
     github_sha: str = "",
     widget_selected: bool | None = None,
+    local_replay: bool = False,
 ) -> CiPlan:
     """Compute the complete typed `CiPlan` from an already-parsed `EventPayload`."""
     parsed_manual = (
         parse_tier(manual_tier) if event is GithubEvent.WORKFLOW_DISPATCH else CiTier.MINIMAL
     )
-    tier = select_tier(event, parsed.pr_labels, parsed_manual, manual_sha)
+    tier = select_tier(event, parsed.pr_labels, parsed_manual, manual_sha, local_replay)
+    product_builds = selects_product_builds(event, tier)
     if widget_selected is None:
         base = diff_base_from_event(event, parsed)
         widget = (
@@ -290,9 +344,10 @@ def build_plan_from_event(
         tier=tier,
         run_tests=tier in (CiTier.TEST, CiTier.FULL),
         run_full=tier is CiTier.FULL,
-        run_cross_check=tier is not CiTier.FULL,
+        run_cross_check=tier is not CiTier.FULL and product_builds,
         run_widget=widget,
         run_cache_writer=event is GithubEvent.PUSH,
+        run_product_builds=product_builds,
         is_pull_request=event is GithubEvent.PULL_REQUEST,
         run_queue_janitor=event is GithubEvent.MERGE_GROUP,
         candidate_sha=candidate_sha,
@@ -307,6 +362,7 @@ def build_plan(  # stringly: edge
     manual_sha: str = "",
     github_sha: str = "",
     widget_selected: bool | None = None,
+    local_replay: bool = False,
 ) -> CiPlan:
     """Compute the complete typed `CiPlan` for `.github/workflows/ci.yml`."""
     return build_plan_from_event(
@@ -316,6 +372,7 @@ def build_plan(  # stringly: edge
         manual_sha=manual_sha,
         github_sha=github_sha,
         widget_selected=widget_selected,
+        local_replay=local_replay,
     )
 
 
@@ -327,6 +384,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--manual-sha", default="")
     parser.add_argument("--github-sha", default="")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--act", default="", help="$ACT; set only by a local act replay")
     args = parser.parse_args(argv)
     parsed = parse_event_payload_json(args.payload.read_text(encoding="utf-8"))
     plan = build_plan_from_event(
@@ -335,6 +393,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         manual_tier=args.manual_tier,
         manual_sha=args.manual_sha,
         github_sha=args.github_sha,
+        local_replay=args.act == "true",
     )
     with args.output.open("a", encoding="utf-8") as output:
         output.write(f"plan={plan.to_json()}\n")

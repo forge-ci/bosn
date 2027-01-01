@@ -80,7 +80,6 @@
   "tests/setup_docker_support.py": 1,
   "tests/test_auto_release_guard.py": 2,
   "tests/test_bosn_build_backend.py": 19,
-  "tests/test_ci_tiers.py": 2,
   "tests/test_live_python_v4_cutover_docker.py": 1,
   "tests/test_manifest_dev_profile.py": 2,
   "tests/test_native.py": 1,

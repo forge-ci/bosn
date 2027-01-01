@@ -90,10 +90,15 @@ Main pushes and the nightly schedule run the full tier. Ordinary pull
 requests and merge-queue runs run the minimal gate: the stable CI
 policy and Rust workspace status jobs, plus tier selection and queue timing.
 The `Rust workspace (locked tests)` job continues to run its locked tests, so
-minimal still checks executable code. A PR with `ci-test` also runs the Linux
-lint, unit, and Docker job. A PR with `ci-full` runs that tier plus both native
-wheel jobs and both Linux-hosted Darwin cross-wheel jobs (no hosted Mac). `ci-full` takes precedence when both labels are present. Label
-additions and removals trigger a new run and reselect from the current labels.
+minimal still checks executable code. No PR or merge-queue run builds the product
+(`GEN-047`, forge-ci/ci.yml#799): the compile proof is the `lint` job, whose
+`soldr lint` runs Clippy for every target in `[workspace.metadata.soldr].targets`.
+Linking is proved by the full tier (main pushes, nightly, and the release
+candidate's `CI full <SHA>` dispatch) and again by `auto-release.yml`; a release
+publishes only when both pass. The `ci-test` and `ci-full` labels therefore do not
+raise a PR's tier on GitHub. They still do in a local `bosn ci run` replay.
+`ci-widget` and `ci-full` select the widget lint and tests, without its release
+build. `CI summary` fails when a job the typed plan selects is missing or skipped.
 PR lanes explicitly check out `pull_request.head.sha`: the proof is for the
 candidate commit, not GitHub's synthetic PR merge commit. The full-tier
 `Full CI coverage (exact candidate SHA)` status checks every required Linux,

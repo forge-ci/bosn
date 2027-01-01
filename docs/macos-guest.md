@@ -142,9 +142,8 @@ cp311-only artifacts and support CPython 3.10 and newer.
 
 ### Executing the wheel
 
-Linux cannot run a Mach-O. A `ci-full` PR label or a full manual CI dispatch
-installs and smoke-tests both Linux-built Darwin wheels on matching hosted
-macOS runners. Release repeats the same check on the exact release wheels
+Linux cannot run a Mach-O. The release installs and smoke-tests both Linux-built
+Darwin wheels on matching hosted macOS runners, on the exact release wheels
 before collecting the release set. Ordinary PR and `main` CI use no hosted Mac.
 
 The advisory `.github/workflows/macos-x64-execute.yml` also tests Intel in a

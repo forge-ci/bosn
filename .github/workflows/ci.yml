@@ -176,7 +176,7 @@ jobs:
           python3 ci/select_ci_tier.py --event "$EVENT_NAME"
           --payload "$EVENT_PATH" --manual-tier "${MANUAL_TIER:-minimal}"
           --manual-sha "$MANUAL_SHA" --github-sha "$GITHUB_SHA"
-          --output "$GITHUB_OUTPUT"
+          --output "$GITHUB_OUTPUT" --act "${ACT:-}"
 
   # GEN-021/GEN-022 (forge-ci/ci.yml#432): these two push-only writers are the
   # single remote savers of the base zccache family and the linux-gate suffix
@@ -339,9 +339,9 @@ jobs:
   # `soldr lint` runs rustfmt, Clippy, and Python (Ruff + pyrighter) via
   # `[workspace.metadata.soldr.lint]` `steps = ["fmt", "clippy", "python"]`,
   # then its Cargo.toml extras: the kernal-api boundary and repository guards
-  # (including the hosted-macOS runner policy). Widget linting runs in the
-  # path-selected `widget` job; cross-target release checks run in `cross-check`
-  # when full wheel builds are not already running (forge-ci/ci.yml#758, #775, CMP-06).
+  # (including the hosted-macOS runner policy). Clippy runs for every target in
+  # [workspace.metadata.soldr].targets: the PR and queue compile proof (GEN-047).
+  # Widget linting runs in the path-selected `widget` job.
   lint:
     name: Lint (rustfmt, Clippy, Python, policy)
     needs: [verify, select-tier]
@@ -387,8 +387,11 @@ jobs:
           --features bosn-python/embedded-python-tests
 
   # Parallel cross-target release wheel checks + Windows daemon link (CMP-06,
-  # CMP-08). Skipped on full tier (main pushes, nightly schedule, ci-full) where
-  # native-wheel and darwin-cross-wheel already build and verify all 4 targets.
+  # CMP-08). GEN-047: never on a PR or merge group, where the `lint` job's
+  # cross-target `soldr lint` ([workspace.metadata.soldr].targets) is the
+  # compile proof. Skipped on the full tier, where native-wheel and
+  # darwin-cross-wheel build and link all 4 targets, so it runs only on a manual
+  # minimal or test dispatch.
   cross-check:
     name: Cross-target wheel check (${{ matrix.target }})
     if: ${{ !cancelled() && fromJSON(needs.select-tier.outputs.plan || '{}').run_cross_check }}
@@ -456,52 +459,25 @@ jobs:
 
   linux:
     name: Linux (lint + unit + docker)
-    if: ${{ !cancelled() }}
+    # GEN-047: a product build, so no runner unless the plan selects it.
+    if: ${{ !cancelled() && fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
     needs: [select-tier, verify]
     runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     steps:
-      # A skipped required check can satisfy branch protection. Fail explicitly
-      # if the selector failed or returned an unknown/inconsistent tier.
-      - name: Verify selected CI tier
-        if: always()
-        shell: bash
-        env:
-          SELECT_RESULT: ${{ needs.select-tier.result }}
-          CI_TIER: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').tier }}
-          RUN_TESTS: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
-          RUN_FULL: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
-        run: |
-          if [[ "$SELECT_RESULT" != success ]]; then
-            echo "CI tier selection failed: $SELECT_RESULT" >&2
-            exit 1
-          fi
-          case "$CI_TIER:$RUN_TESTS:$RUN_FULL" in
-            minimal:false:false|test:true:false|full:true:true) ;;
-            *) echo "Invalid CI tier selection" >&2; exit 1 ;;
-          esac
-
-      - name: Minimal tier required-check placeholder
-        if: ${{ !fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
-        run: echo "Linux integration runs in test and full CI"
-
       - name: Checkout source
         uses: actions/checkout@v4
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
         with:
           ref: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').candidate_sha || github.sha }}
 
       - name: Install uv
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
 
       - name: Docker engine version
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
         run: docker version
 
       - name: Set up Soldr for Linux checks
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
         uses: forge-ci/setup-soldr@v0
         with:
           verdicts: "off"
@@ -520,19 +496,18 @@ jobs:
           prebuild-deps-flags: --profile dev --package bosn-python -- --features wheel
 
       - name: Install
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
         # No apt-get (#600): pkg-config and libssl-dev ship in both runner
         # images, and patchelf comes from the wheel's build requirements.
         run: ./install
 
       - name: Test (unit + docker)
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
         run: ./test
 
 
   native-wheel:
     name: Native wheel (${{ matrix.os }})
-    if: ${{ !cancelled() }}
+    # GEN-047: a product build, so no runner unless the plan selects it.
+    if: ${{ !cancelled() && fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
     needs: [select-tier, verify]
     runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || matrix.os }}
     strategy:
@@ -541,54 +516,26 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python: ["3.11"]
     steps:
-      - name: Verify selected CI tier
-        if: always()
-        shell: bash
-        env:
-          SELECT_RESULT: ${{ needs.select-tier.result }}
-          CI_TIER: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').tier }}
-          RUN_TESTS: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
-          RUN_FULL: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
-        run: |
-          if [[ "$SELECT_RESULT" != success ]]; then
-            echo "CI tier selection failed: $SELECT_RESULT" >&2
-            exit 1
-          fi
-          case "$CI_TIER:$RUN_TESTS:$RUN_FULL" in
-            minimal:false:false|test:true:false|full:true:true) ;;
-            *) echo "Invalid CI tier selection" >&2; exit 1 ;;
-          esac
-
-      # Branch protection requires each concrete matrix cell on every PR SHA.
-      - name: Minimal tier required-check placeholder
-        if: ${{ !fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
-        run: echo "Native wheel build runs in full CI"
-
       - uses: actions/checkout@v4
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         with:
           ref: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').candidate_sha || github.sha }}
 
       - name: Set up Python ${{ matrix.python }}
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
 
       - name: Set up Rust
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.95.0
 
       - name: Install uv
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
 
       - name: Set up Soldr for the wheel backend
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         uses: forge-ci/setup-soldr@v0
         with:
           verdicts: "off"
@@ -601,30 +548,26 @@ jobs:
       # This matrix intentionally has no Docker setup or Docker invocation.
       # The Linux job above remains the dedicated Docker integration lane.
       - name: Test replacement of a running Windows daemon executable
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full && runner.os == 'Windows' }}
+        if: ${{ runner.os == 'Windows' }}
         run: soldr cargo test -p bosn-service --bin bosn daemon_exe::tests::running_windows_executable_keeps_its_stamp_until_exit -- --exact --nocapture
 
       - name: Build platform wheel
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         run: uv build --wheel --out-dir dist
 
       # REL-009 (bosn#906): carve the debug info out of the wheel's binaries
       # into per-target sidecars. Sidecars ship on the GitHub release only; the
       # wheel keeps stripped binaries and no sidecar file.
       - name: Split debug symbols into release sidecars
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         shell: bash
         run: >-
           python ci/stage_debug_symbols.py stage --wheel "dist/bosn-*.whl"
           --target "${{ runner.os == 'Windows' && 'x86_64-pc-windows-msvc' || 'x86_64-unknown-linux-gnu' }}" --target-dir "${CARGO_TARGET_DIR:-target}" --out symbols
 
       - name: The wheel carries no debug symbols or sidecars
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         shell: bash
         run: python ci/stage_debug_symbols.py check-wheels dist/bosn-*.whl
 
       - name: Install and smoke-test platform wheel outside the checkout
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         run: python ci/verify_installed_wheel.py "dist/bosn-*.whl"
 
       # The macOS Recovery lane (macos-x64-execute.yml) has no uv and no
@@ -632,12 +575,13 @@ jobs:
       # Exercise that exact path here on every run so the advisory lane never
       # fails for a verifier reason the gating lanes would have caught.
       - name: Smoke-test the wheel through the offline pip installer path
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full && runner.os == 'Linux' }}
+        if: ${{ runner.os == 'Linux' }}
         run: python ci/verify_installed_wheel.py --installer pip "dist/bosn-*.whl"
 
   darwin-cross-wheel:
     name: Darwin wheel (${{ matrix.target }}, Linux-hosted Soldr)
-    if: ${{ !cancelled() }}
+    # GEN-047: a product build, so no runner unless the plan selects it.
+    if: ${{ !cancelled() && fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
     needs: [select-tier, verify]
     runs-on: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.verify.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     strategy:
@@ -649,42 +593,16 @@ jobs:
           - target: aarch64-apple-darwin
             deployment_target: "11.0"
     steps:
-      - name: Verify selected CI tier
-        if: always()
-        shell: bash
-        env:
-          SELECT_RESULT: ${{ needs.select-tier.result }}
-          CI_TIER: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').tier }}
-          RUN_TESTS: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_tests }}
-          RUN_FULL: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
-        run: |
-          if [[ "$SELECT_RESULT" != success ]]; then
-            echo "CI tier selection failed: $SELECT_RESULT" >&2
-            exit 1
-          fi
-          case "$CI_TIER:$RUN_TESTS:$RUN_FULL" in
-            minimal:false:false|test:true:false|full:true:true) ;;
-            *) echo "Invalid CI tier selection" >&2; exit 1 ;;
-          esac
-
-      # Preserve both required target contexts even when the full tier is off.
-      - name: Minimal tier required-check placeholder
-        if: ${{ !fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
-        run: echo "Darwin wheel build runs in full CI"
-
       - uses: actions/checkout@v4
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         with:
           ref: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').candidate_sha || github.sha }}
 
       - name: Set up Python 3.11
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Set up Rust
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.95.0
@@ -692,36 +610,30 @@ jobs:
       # Pinned setup-soldr v0. The action supplies Soldr's blessed LLVM 21.1.5
       # and Apple SDK 14.5, not a host macOS runner or zig/osxcross fallback.
       - name: Set up Soldr Darwin target
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         uses: forge-ci/setup-soldr@v0 # v0.9.82 or later (floating major)
         with:
           verdicts: "off"
           cross-targets: ${{ matrix.target }}
 
       - name: Export Soldr target environment
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         run: soldr prepare --target "${{ matrix.target }}" --github-env "$GITHUB_ENV"
 
       # Maturin invokes Cargo directly through the PEP 517 backend.  Ensure
       # that the runner's pinned Rust toolchain has the same std component
       # Soldr prepared, rather than relying on a host default target set.
       - name: Install Rust standard library for Darwin target
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         run: soldr rustup target add "${{ matrix.target }}" --toolchain 1.95.0
 
       - name: Install uv
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
 
       # rustc's packed Darwin split runs `dsymutil`; expose one on PATH.
       - name: Expose dsymutil for the Darwin .dSYM sidecar
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         run: python ci/stage_debug_symbols.py ensure-dsymutil --github-path "$GITHUB_PATH" --shim-dir "$RUNNER_TEMP/dsymutil"
 
       - name: Build Darwin wheel on Linux
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         env:
           BOSN_WHEEL_TARGET: ${{ matrix.target }}
           PYO3_CROSS_PYTHON_VERSION: "3.10"
@@ -732,25 +644,21 @@ jobs:
       # into per-target sidecars. Sidecars ship on the GitHub release only; the
       # wheel keeps stripped binaries and no sidecar file.
       - name: Split debug symbols into release sidecars
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         shell: bash
         run: >-
           python ci/stage_debug_symbols.py stage --wheel "dist/bosn-*.whl"
           --target "${{ matrix.target }}" --target-dir "${CARGO_TARGET_DIR:-target}" --out symbols
 
       - name: The wheel carries no debug symbols or sidecars
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         shell: bash
         run: python ci/stage_debug_symbols.py check-wheels dist/bosn-*.whl
 
       - name: Verify Darwin wheel statically on Linux
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         run: >-
           python ci/verify_cross_wheel.py "dist/bosn-*.whl"
           --target "${{ matrix.target }}"
 
       - name: Upload Darwin wheel
-        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_full }}
         uses: actions/upload-artifact@v4
         with:
           name: bosn-wheel-${{ matrix.target }}
@@ -791,7 +699,9 @@ jobs:
       - name: Test bosn-widget
         run: soldr cargo test --manifest-path crates/bosn-widget/Cargo.toml --locked -- --quiet
 
+      # GEN-047: the release build is a product build; lint and test above are not.
       - name: Build and verify source-bound Linux desktop archive
+        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_product_builds }}
         env:
           BOSN_WIDGET_SOURCE_SHA: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').candidate_sha || github.sha }}
         run: |
@@ -800,6 +710,7 @@ jobs:
           python ci/widget_artifact.py stage crates/bosn-widget/target/release/bosn-widget --version "$version" --source-sha "$BOSN_WIDGET_SOURCE_SHA"
 
       - name: Retain exact-candidate desktop release artifact
+        if: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').run_product_builds }}
         uses: actions/upload-artifact@v4
         with:
           name: bosn-widget-linux-${{ fromJSON(needs.select-tier.outputs.plan || '{}').candidate_sha || github.sha }}
@@ -884,13 +795,19 @@ jobs:
           ref: ${{ fromJSON(needs.select-tier.outputs.plan || '{}').candidate_sha || github.sha }}
           sparse-checkout: |
             ci/ci_summary.py
+            ci/select_ci_tier.py
             ci/_env.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Fail on any unsuccessful job in this run attempt
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 ci/ci_summary.py --repo "${{ github.repository }}" --run-id "${{ github.run_id }}" --run-attempt "${{ github.run_attempt }}"
+          CI_PLAN: ${{ needs.select-tier.outputs.plan }}
+          SKIP_LINT: ${{ needs.verify.outputs.skip_lint }}
+        run: >-
+          python3 ci/ci_summary.py --repo "${{ github.repository }}"
+          --run-id "${{ github.run_id }}" --run-attempt "${{ github.run_attempt }}"
+          --plan "$CI_PLAN" --skip-lint "$SKIP_LINT"
 
   # GEN-022 (forge-ci/ci.yml#405): every merge-queue run ends with the ci-lint
   # cache janitor. It runs after every other job, even failed ones, so the

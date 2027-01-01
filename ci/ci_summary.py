@@ -4,8 +4,9 @@
 It reads the run attempt's whole job list from the GitHub API instead of
 `needs.*.result`, because a reusable-workflow job can end `cancelled` while its
 caller reports success. A job blocks the gate when its conclusion is in
-BLOCKING, or when it has not completed. Skipped jobs pass, exactly as a skipped
-required check passed branch protection before this gate existed.
+BLOCKING, or when it has not completed. A skip passes only when it was planned:
+every job the typed plan (ci/select_ci_tier.py::CiPlan) selects must be present
+and successful, and `lint` may be skipped only on a verified attestation.
 
 EXEMPT is matched by exact name and lists only jobs that validate nothing:
 this job itself, queue bookkeeping, timing reports, cache janitors and
@@ -28,6 +29,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _env as env
 from _env import EnvKey
+from select_ci_tier import CiPlan, parse_plan_json
 
 SELF = "CI summary"
 EXEMPT = frozenset(
@@ -44,6 +46,8 @@ EXEMPT = frozenset(
 BLOCKING = frozenset({"failure", "cancelled", "timed_out", "startup_failure", "action_required"})
 ATTEMPTS = 5
 RETRYABLE_HTTP = frozenset({403, 429, 500, 502, 503, 504})
+PASSED = frozenset({"success"})
+DARWIN = ("x86_64-apple-darwin", "aarch64-apple-darwin")
 
 
 @dataclass(frozen=True)
@@ -68,6 +72,41 @@ def blockers(jobs: Iterable[Job]) -> list[str]:
             found.append(f"{job.name}: {job.status} (not completed)")
         elif job.conclusion in BLOCKING:
             found.append(f"{job.name}: {job.conclusion}")
+    return found
+
+
+def required_jobs(plan: CiPlan, *, skip_lint: bool) -> list[str]:
+    """The job names that must succeed under `plan`."""
+    required = ["Verify local gate", "Select CI tier", "Rust workspace (locked tests)"]
+    if not skip_lint:
+        required.append("Lint (rustfmt, Clippy, Python, policy)")
+    if plan.run_cross_check:
+        required += [
+            f"Cross-target wheel check ({target})"
+            for target in ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", *DARWIN)
+        ]
+    if plan.run_tests:
+        required.append("Linux (lint + unit + docker)")
+    if plan.run_full:
+        required += ["Native wheel (ubuntu-latest)", "Native wheel (windows-latest)"]
+        required += [f"Darwin wheel ({target}, Linux-hosted Soldr)" for target in DARWIN]
+        required.append("Full CI coverage (exact candidate SHA)")
+    if plan.run_widget:
+        required.append("Desktop widget (Linux, WebKitGTK)")
+    return required
+
+
+def unmet(jobs: Iterable[Job], plan: CiPlan, *, skip_lint: bool) -> list[str]:
+    """Planned jobs that did not run. Failures are already reported by `blockers`."""
+    seen = {job.name: job for job in jobs}
+    found = []
+    for name in required_jobs(plan, skip_lint=skip_lint):
+        job = seen.get(name)
+        if job is None:
+            found.append(f"{name}: planned but missing")
+        # Unfinished (no conclusion) and blocking ones are `blockers`' to report.
+        elif job.conclusion is not None and job.conclusion not in BLOCKING | PASSED:
+            found.append(f"{name}: planned but {job.conclusion}")
     return found
 
 
@@ -132,6 +171,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", type=int, required=True)
     parser.add_argument("--run-attempt", type=int, required=True)
+    parser.add_argument("--plan", required=True, help="the select-tier `plan` output")
+    parser.add_argument("--skip-lint", default="", help="the verify `skip_lint` output")
     args = parser.parse_args(argv)
     fetch = with_retry(_http_fetch(env.get(EnvKey.GITHUB_TOKEN)))
     jobs = fetch_jobs(fetch, args.repo, args.run_id, args.run_attempt)
@@ -139,6 +180,10 @@ def main(argv: list[str] | None = None) -> int:
         mark = "exempt" if job.name in EXEMPT else (job.conclusion or job.status)
         print(f"  {mark:>15}  {job.name}")
     bad = blockers(jobs)
+    try:
+        bad += unmet(jobs, parse_plan_json(args.plan), skip_lint=args.skip_lint == "true")
+    except ValueError as error:
+        bad.append(f"Select CI tier: no usable plan ({error})")
     if not any(job.name == SELF for job in jobs):
         bad.append(f"{SELF}: missing from its own job list (wrong run or attempt)")
     if bad:

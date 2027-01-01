@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 import ci_summary as gate
+import select_ci_tier
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,6 +69,7 @@ def test_job_waits_for_every_job_but_the_janitor() -> None:
     assert summary["permissions"] == {"contents": "read", "actions": "read"}
     run = summary["steps"][-1]["run"]
     assert "github.run_attempt" in run and run.startswith("python3 ci/ci_summary.py")
+    assert "--plan" in run and "--skip-lint" in run
 
 
 def test_rate_limited_call_is_retried() -> None:
@@ -107,7 +109,15 @@ def test_main_reports_blockers(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
         ]
     }
     monkeypatch.setattr(gate, "_http_fetch", lambda token: lambda path: pages)
-    assert gate.main(["--repo", "o/r", "--run-id", "1", "--run-attempt", "2"]) == 1
+    plan = select_ci_tier.build_plan("merge_group", {}, widget_selected=False)
+    argv = ["--repo", "o/r", "--run-id", "1", "--run-attempt", "2", "--plan", plan.to_json()]
+    pages["jobs"] += [
+        {"name": name, "status": "completed", "conclusion": "success"}
+        for name in gate.required_jobs(plan, skip_lint=False)
+        if name != "Rust workspace (locked tests)"
+    ]
+    assert gate.main(argv) == 1
     assert "blocked by Rust workspace (locked tests): failure" in capsys.readouterr().out
     pages["jobs"][1]["conclusion"] = "success"
-    assert gate.main(["--repo", "o/r", "--run-id", "1", "--run-attempt", "2"]) == 0
+    assert gate.main(argv) == 0
+    assert gate.main([*argv[:-1], ""]) == 1
