@@ -193,3 +193,10 @@ path    = "ci-attestations.yml"
 reason  = "The three Python gates are attested on the combined `lint` lane, which runs them through `soldr lint`; splitting the lane is its own change"
 issue   = "https://github.com/forge-ci/bosn/issues/969"
 expires = "2027-03-31"
+
+[[exceptions]]
+rule    = "REL-016"
+path    = ".github/workflows/auto-release.yml"
+reason  = "publish-pypi does not yet wait for the GitHub Release; the release-chain fix is assigned and lands on its own"
+issue   = "https://github.com/forge-ci/bosn/issues/969"
+expires = "2027-01-31"
