@@ -82,12 +82,13 @@ def test_ci_plan_dataclass_matrix_and_candidate_sha_resolution() -> None:
     assert dispatch_plan.candidate_sha == SHA_MANUAL
 
 
-def test_release_plan_and_github_release_gate_matrix() -> None:
+def test_release_plan_and_finalize_gate_matrix() -> None:
     decision = release_gate.Decision(tag="v0.1.34", sha=SHA_HEAD, dry_run=False)
     plan = release_gate.build_release_plan(
         decision, full_ci_run_id="12345", issue="99", publish_pypi_enabled=True
     )
     assert bool(is_dataclass(plan))
+    assert plan.publish_github is True
     assert plan.publish_pypi is True
     assert plan.report_issue is True
     assert release_gate.parse_release_plan_json(plan.to_json()) == plan
@@ -97,41 +98,46 @@ def test_release_plan_and_github_release_gate_matrix() -> None:
         full_ci_run_id="12345",
         publish_pypi_enabled=True,
     )
+    assert dry_plan.publish_github is False
     assert dry_plan.publish_pypi is False
     assert dry_plan.report_issue is False
 
     def gate_for(
         *,
         guard_result: str = "success",
-        collect_result: str = "success",
+        github_result: str = "success",
         pypi_result: str = "success",
         guard_plan: release_gate.ReleasePlan = plan,
-    ) -> release_gate.GithubReleaseGatePlan:
+    ) -> release_gate.FinalizeGatePlan:
         needs = {
             "guard": {"result": guard_result, "outputs": {"plan": guard_plan.to_json()}},
-            "collect": {"result": collect_result, "outputs": {}},
+            "github-release": {"result": github_result, "outputs": {}},
             "publish-pypi": {"result": pypi_result, "outputs": {}},
         }
-        return release_gate.evaluate_github_release_gate(json.dumps(needs))
+        return release_gate.evaluate_finalize_gate(json.dumps(needs))
 
     ok_pypi = gate_for(pypi_result="success")
     assert bool(is_dataclass(ok_pypi))
-    assert ok_pypi.allow_github_release is True
+    assert ok_pypi.allow_finalize is True
     assert ok_pypi.pypi_skipped is False
     assert ok_pypi.tag == "v0.1.34"
     assert ok_pypi.sha == SHA_HEAD
     assert ok_pypi.issue == "99"
     assert ok_pypi.report_issue is True
 
-    skipped_pypi = gate_for(pypi_result="skipped")
-    assert skipped_pypi.allow_github_release is True
-    assert skipped_pypi.pypi_skipped is True
+    github_only = release_gate.build_release_plan(decision, full_ci_run_id="12345")
+    switched_off = gate_for(pypi_result="skipped", guard_plan=github_only)
+    assert switched_off.allow_finalize is True
+    assert switched_off.pypi_skipped is True
 
-    assert gate_for(pypi_result="failure").allow_github_release is False
-    assert gate_for(collect_result="failure").allow_github_release is False
-    assert gate_for(guard_result="failure").allow_github_release is False
-    assert gate_for(guard_plan=dry_plan).allow_github_release is False
-    assert release_gate.evaluate_github_release_gate("{}").allow_github_release is False
+    # Skipped although PyPI was wanted: a job before it failed.
+    assert gate_for(pypi_result="skipped").allow_finalize is False
+    assert gate_for(pypi_result="failure").allow_finalize is False
+    assert gate_for(pypi_result="cancelled").allow_finalize is False
+    assert gate_for(github_result="failure").allow_finalize is False
+    assert gate_for(guard_result="failure").allow_finalize is False
+    assert gate_for(guard_plan=dry_plan).allow_finalize is False
+    assert release_gate.evaluate_finalize_gate("{}").allow_finalize is False
 
 
 def test_macos_execute_plan_probe_and_timeout_validation(tmp_path: Path) -> None:
@@ -199,7 +205,7 @@ def test_workflows_declare_typed_ci_plan_directives_and_lockstep_pins() -> None:
 
     assert "# ci-plan: ci/select_ci_tier.py::CiPlan" in ci_text
     assert "# ci-plan: ci/release_gate.py::ReleasePlan" in release_text
-    assert "# ci-plan: ci/release_gate.py::GithubReleaseGatePlan" in release_text
+    assert "# ci-plan: ci/release_gate.py::FinalizeGatePlan" in release_text
     assert "# ci-plan: ci/macos_execute_plan.py::MacosExecutePlan" in macos_text
 
     # Verify workflow YAML parses cleanly and every planner emits a single `plan` output.
@@ -212,7 +218,5 @@ def test_workflows_declare_typed_ci_plan_directives_and_lockstep_pins() -> None:
 
     assert list(cast("dict[str, object]", ci_jobs["select-tier"]["outputs"])) == ["plan"]
     assert list(cast("dict[str, object]", release_jobs["guard"]["outputs"])) == ["plan"]
-    assert list(cast("dict[str, object]", release_jobs["github-release-gate"]["outputs"])) == [
-        "plan"
-    ]
+    assert list(cast("dict[str, object]", release_jobs["finalize-gate"]["outputs"])) == ["plan"]
     assert list(cast("dict[str, object]", macos_jobs["pool"]["outputs"])) == ["plan"]

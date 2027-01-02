@@ -24,11 +24,22 @@ candidate, and refuses unless:
 Only then does it write a typed JSON ``plan`` (``ReleasePlan``) to
 ``$GITHUB_OUTPUT``. The tag itself is created later by the publishing jobs,
 which all depend on this one.
+
+The publishing jobs go GitHub, then PyPI, then promotion, and ask this module
+what is left to do, so that the same attempt can be resumed after any failure:
+
+  - ``plan-publication``: create the pre-release, finish a draft that an
+    interrupted upload left, or accept the release that already holds these bytes;
+  - ``check-pypi``: the wheels are the release's own, and PyPI holds no other bytes;
+  - ``gate-finalize``: PyPI is done, or switched off;
+  - ``plan-finalize``: turn the pre-release into a full one, and into "latest"
+    unless a newer version already is.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -36,7 +47,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -186,6 +197,7 @@ class ReleasePlanWire(TypedDict):
     dry_run: bool
     full_ci_run_id: str
     issue: str
+    publish_github: bool
     publish_pypi: bool
     release: bool
     report_issue: bool
@@ -193,8 +205,8 @@ class ReleasePlanWire(TypedDict):
     tag: str
 
 
-class GithubReleaseGatePlanWire(TypedDict):
-    allow_github_release: bool
+class FinalizeGatePlanWire(TypedDict):
+    allow_finalize: bool
     issue: str
     pypi_skipped: bool
     report_issue: bool
@@ -210,6 +222,7 @@ class ReleasePlan:
     tag: str
     sha: str
     dry_run: bool
+    publish_github: bool
     publish_pypi: bool
     full_ci_run_id: str
     issue: str
@@ -220,6 +233,7 @@ class ReleasePlan:
             "dry_run": self.dry_run,
             "full_ci_run_id": self.full_ci_run_id,
             "issue": self.issue,
+            "publish_github": self.publish_github,
             "publish_pypi": self.publish_pypi,
             "release": self.release,
             "report_issue": self.report_issue,
@@ -230,10 +244,10 @@ class ReleasePlan:
 
 
 @dataclass(frozen=True)
-class GithubReleaseGatePlan:
-    """Typed Stage-1 gate plan deciding whether `github-release` may publish (`# ci-plan:`)."""
+class FinalizeGatePlan:
+    """Typed gate plan: may `finalize` promote the release and report it (`# ci-plan:`)?"""
 
-    allow_github_release: bool
+    allow_finalize: bool
     pypi_skipped: bool
     tag: str
     sha: str
@@ -241,8 +255,8 @@ class GithubReleaseGatePlan:
     report_issue: bool
 
     def to_json(self) -> str:  # stringly: edge
-        payload: GithubReleaseGatePlanWire = {
-            "allow_github_release": self.allow_github_release,
+        payload: FinalizeGatePlanWire = {
+            "allow_finalize": self.allow_finalize,
             "issue": self.issue,
             "pypi_skipped": self.pypi_skipped,
             "report_issue": self.report_issue,
@@ -283,6 +297,7 @@ def parse_release_plan_json(raw: str) -> ReleasePlan | None:  # stringly: edge
         tag=_text(doc, "tag"),
         sha=_text(doc, "sha"),
         dry_run=_bool(doc, "dry_run"),
+        publish_github=_bool(doc, "publish_github"),
         publish_pypi=_bool(doc, "publish_pypi"),
         full_ci_run_id=_text(doc, "full_ci_run_id"),
         issue=_text(doc, "issue"),
@@ -325,30 +340,34 @@ def _need_entry(entries: tuple[NeedSnapshot, ...], job_id: str) -> NeedSnapshot 
     return None
 
 
-def evaluate_github_release_gate(raw_needs: str) -> GithubReleaseGatePlan:
-    """Decide whether `github-release` may run after `guard`, `collect`, and `publish-pypi`."""
+def evaluate_finalize_gate(raw_needs: str) -> FinalizeGatePlan:
+    """Decide whether `finalize` may run after `guard`, `github-release` and `publish-pypi`.
+
+    A skipped PyPI job counts only if PyPI publishing is switched off. GitHub also
+    skips a job when one it needs failed.
+    """
     entries = parse_needs_json(raw_needs)
     guard = _need_entry(entries, "guard")
-    collect = _need_entry(entries, "collect")
-    publish_pypi = _need_entry(entries, "publish-pypi")
-    guard_plan = parse_release_plan_json(guard.plan_json) if guard is not None else None
+    github = _need_entry(entries, "github-release")
+    pypi = _need_entry(entries, "publish-pypi")
+    plan = parse_release_plan_json(guard.plan_json) if guard is not None else None
     guard_ok = (
         guard is not None
         and guard.result is RunConclusion.SUCCESS
-        and guard_plan is not None
-        and guard_plan.release
-        and not guard_plan.dry_run
+        and plan is not None
+        and plan.publish_github
     )
-    collect_ok = collect is not None and collect.result is RunConclusion.SUCCESS
-    pypi_result = publish_pypi.result if publish_pypi is not None else RunConclusion.NONE
-    pypi_ok = pypi_result in (RunConclusion.SUCCESS, RunConclusion.SKIPPED)
-    return GithubReleaseGatePlan(
-        allow_github_release=guard_ok and collect_ok and pypi_ok,
-        pypi_skipped=pypi_result is RunConclusion.SKIPPED,
-        tag=guard_plan.tag if guard_plan is not None else "",
-        sha=guard_plan.sha if guard_plan is not None else "",
-        issue=guard_plan.issue if guard_plan is not None else "",
-        report_issue=guard_plan.report_issue if guard_plan is not None else False,
+    github_ok = github is not None and github.result is RunConclusion.SUCCESS
+    pypi_wanted = plan is not None and plan.publish_pypi
+    expected = RunConclusion.SUCCESS if pypi_wanted else RunConclusion.SKIPPED
+    pypi_ok = pypi is not None and pypi.result is expected
+    return FinalizeGatePlan(
+        allow_finalize=guard_ok and github_ok and pypi_ok,
+        pypi_skipped=not pypi_wanted,
+        tag=plan.tag if plan is not None else "",
+        sha=plan.sha if plan is not None else "",
+        issue=plan.issue if plan is not None else "",
+        report_issue=plan.report_issue if plan is not None else False,
     )
 
 
@@ -366,6 +385,7 @@ def build_release_plan(
         tag=decision.tag,
         sha=decision.sha,
         dry_run=decision.dry_run,
+        publish_github=not decision.dry_run,
         publish_pypi=(not decision.dry_run) and publish_pypi_enabled,
         full_ci_run_id=full_ci_run_id.strip(),
         issue=cleaned_issue,
@@ -553,12 +573,206 @@ def fetch_issue(repo: str, number: int, token: str) -> ReleaseIssue:  # stringly
     return parse_issue(_object(_get(f"https://api.github.com/repos/{repo}/issues/{number}", token)))
 
 
+@dataclass(frozen=True)
+class GithubRelease:
+    """One GitHub release, drafts included, with its assets' SHA-256 by name.
+
+    A digest is empty while GitHub still waits for the file's content.
+    """
+
+    tag: str
+    target: str
+    draft: bool
+    prerelease: bool
+    assets: Mapping[str, str]
+
+
+class PublicationPlanWire(TypedDict):
+    create: bool
+    resume_draft: bool
+
+
+@dataclass(frozen=True)
+class PublicationPlan:
+    """What `github-release` has left to do; nothing if the release is complete (`# ci-plan:`)."""
+
+    create: bool
+    resume_draft: bool
+
+    def to_json(self) -> str:  # stringly: edge
+        payload: PublicationPlanWire = {"create": self.create, "resume_draft": self.resume_draft}
+        return json.dumps(payload, separators=(",", ":"), sort_keys=True)
+
+
+class PromotionPlanWire(TypedDict):
+    latest: bool
+    promote: bool
+
+
+@dataclass(frozen=True)
+class PromotionPlan:
+    """Whether `finalize` still has to promote the release, and to "latest" (`# ci-plan:`)."""
+
+    promote: bool
+    latest: bool
+
+    def to_json(self) -> str:  # stringly: edge
+        payload: PromotionPlanWire = {"latest": self.latest, "promote": self.promote}
+        return json.dumps(payload, separators=(",", ":"), sort_keys=True)
+
+
+def sha256_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _published(releases: Sequence[GithubRelease], tag: str) -> GithubRelease | None:
+    for release in releases:
+        if release.tag == tag and not release.draft:
+            return release
+    return None
+
+
+def _differences(release: GithubRelease, assets: Mapping[str, str]) -> list[str]:
+    names = sorted({*release.assets, *assets})
+    return [name for name in names if release.assets.get(name) != assets.get(name)]
+
+
+def plan_publication(
+    releases: Sequence[GithubRelease], tag: str, sha: str, assets: Mapping[str, str]
+) -> PublicationPlan:
+    """Create the release, finish its draft, or accept it; never replace published bytes."""
+    published = _published(releases, tag)
+    if published is not None:
+        different = _differences(published, assets)
+        if different:
+            raise GateError(
+                f"release {tag} is published with other files than this build: "
+                f"{', '.join(different)}. A new dispatch builds new wheels; use "
+                "'Re-run failed jobs' on the run that created the release"
+            )
+        return PublicationPlan(create=False, resume_draft=False)
+    drafts = [release for release in releases if release.tag == tag]
+    if not drafts:
+        return PublicationPlan(create=True, resume_draft=False)
+    if len(drafts) > 1:
+        raise GateError(f"{len(drafts)} drafts exist for {tag}; delete all but one")
+    draft = drafts[0]
+    if draft.target != sha:
+        raise GateError(f"the draft for {tag} targets {draft.target}, not {sha}")
+    unknown = sorted(set(draft.assets) - set(assets))
+    if unknown:
+        raise GateError(f"the draft for {tag} holds unexpected files: {', '.join(unknown)}")
+    return PublicationPlan(create=False, resume_draft=True)
+
+
+def _version_key(tag: str) -> tuple[int, ...]:
+    """Sortable version of a `vX.Y.Z` tag; empty, so oldest, for any other tag."""
+    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag)
+    return tuple(int(part) for part in match.groups()) if match else ()
+
+
+def plan_promotion(releases: Sequence[GithubRelease], tag: str) -> PromotionPlan:
+    """Promote a pre-release, but never move "latest" back to an older version."""
+    release = _published(releases, tag)
+    if release is None:
+        raise GateError(f"release {tag} is not published on GitHub")
+    newer = any(
+        _version_key(other.tag) > _version_key(tag)
+        for other in releases
+        if not other.draft and not other.prerelease
+    )
+    return PromotionPlan(promote=release.prerelease, latest=release.prerelease and not newer)
+
+
+def parse_sums(text: str) -> dict[str, str]:  # stringly: edge
+    """`SHA256SUMS` lines (`<digest>  <name>`) as digests by file name."""
+    sums: dict[str, str] = {}
+    for line in text.splitlines():
+        digest, _, name = line.partition("  ")
+        if name:
+            sums[name] = digest
+    return sums
+
+
+def missing_from_pypi(
+    wheels: Mapping[str, str], sums: Mapping[str, str], on_pypi: Mapping[str, str]
+) -> list[str]:
+    """The wheels PyPI lacks; refuses wheels that are not the release's or differ on PyPI.
+
+    PyPI never lets a file name be replaced, so a resumed upload must prove that
+    every file PyPI already holds is byte-identical to the released one.
+    """
+    if not wheels:
+        raise GateError("there are no wheels to publish")
+    for name, digest in sorted(wheels.items()):
+        if sums.get(name) != digest:
+            raise GateError(f"{name} is not the file that the release's SHA256SUMS lists")
+        if on_pypi.get(name, digest) != digest:
+            raise GateError(f"{name} differs from the copy already on PyPI")
+    return sorted(set(wheels) - set(on_pypi))
+
+
+def parse_release(document: Mapping[str, object]) -> GithubRelease:  # stringly: edge
+    raw_assets = document.get("assets")
+    assets: dict[str, str] = {}
+    for raw in cast("list[object]", raw_assets) if isinstance(raw_assets, list) else []:
+        asset = _object(raw)
+        algorithm, _, digest = _text(asset, "digest").partition(":")
+        assets[_text(asset, "name")] = digest if algorithm == "sha256" else ""
+    return GithubRelease(
+        tag=_text(document, "tag_name"),
+        target=_text(document, "target_commitish"),
+        draft=_bool(document, "draft"),
+        prerelease=_bool(document, "prerelease"),
+        assets=assets,
+    )
+
+
+def fetch_releases(repo: str, token: str) -> tuple[GithubRelease, ...]:  # stringly: edge
+    """Every release. The token needs `contents: write` to see drafts."""
+    base = f"https://api.github.com/repos/{repo}/releases"
+    releases: list[GithubRelease] = []
+    page = 1
+    while True:
+        batch = _get(f"{base}?per_page=100&page={page}", token)
+        if not isinstance(batch, list):
+            raise GateError(f"GitHub API {base}: not a list of releases")
+        items = cast("list[object]", batch)
+        releases.extend(parse_release(_object(item)) for item in items)
+        if len(items) < 100:
+            return tuple(releases)
+        page += 1
+
+
+def fetch_pypi(tag: str) -> dict[str, str]:  # stringly: edge
+    """SHA-256 by file name for this version on PyPI; empty if PyPI lacks the version."""
+    url = f"https://pypi.org/pypi/bosn/{tag.removeprefix('v')}/json"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            document = _object(json.load(response))
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return {}
+        raise GateError(f"PyPI {url}: HTTP {error.code} {error.reason}") from error
+    except (OSError, ValueError) as error:
+        raise GateError(f"PyPI {url}: {error}") from error
+    urls = document.get("urls")
+    if not isinstance(urls, list):
+        raise GateError(f"PyPI {url}: no file list")
+    files: dict[str, str] = {}
+    for raw in cast("list[object]", urls):
+        entry = _object(raw)
+        digests = _object(entry.get("digests"))
+        files[_text(entry, "filename")] = _text(digests, "sha256")
+    return files
+
+
 def resolve(args: argparse.Namespace) -> Decision:
     sha = args.candidate_sha.strip()
     check_candidate(sha)
     tag = f"v{release_version(Path('.'))}"
     check_tag(tag, sha)
-    token = env.get(EnvKey.GH_TOKEN) or env.get(EnvKey.GITHUB_TOKEN) or ""
+    token = _token()
     if not args.ci_run_id.strip().isdigit():
         raise GateError(f"full_ci_run_id {args.ci_run_id!r} is not a run ID")
     check_ci_run(fetch_run(args.repo, int(args.ci_run_id), token), sha)
@@ -569,42 +783,19 @@ def resolve(args: argparse.Namespace) -> Decision:
     return Decision(tag=tag, sha=sha, dry_run=not env.is_off_value(args.dry_run))
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="command", required=True)
-    cmd = sub.add_parser("resolve")
-    cmd.add_argument("--candidate-sha", required=True)
-    cmd.add_argument("--ci-run-id", required=True)
-    cmd.add_argument("--issue", default="")
-    cmd.add_argument("--dry-run", default="true", choices=("true", "false"))
-    cmd.add_argument("--publish-pypi", default="")
-    cmd.add_argument("--repo", default=env.get(EnvKey.GITHUB_REPOSITORY, "forge-ci/bosn"))
-    cmd.add_argument("--output", type=Path)
-    cmd.add_argument("--summary", type=Path)
+def _append(path: Path | None, text: str) -> None:
+    if path is not None:
+        with path.open("a", encoding="utf-8") as output:
+            output.write(text + "\n")
 
-    gate_cmd = sub.add_parser("gate-github-release")
-    gate_cmd.add_argument("--needs-json", required=True)
-    gate_cmd.add_argument("--output", type=Path)
 
-    args = parser.parse_args(argv)
-    if args.command == "gate-github-release":
-        gate_plan = evaluate_github_release_gate(args.needs_json)
-        if args.output:
-            with args.output.open("a", encoding="utf-8") as output:
-                output.write(f"plan={gate_plan.to_json()}\n")
-        print(
-            f"github-release gate: allow={gate_plan.allow_github_release}, "
-            f"pypi_skipped={gate_plan.pypi_skipped}"
-        )
-        return 0
+def _token() -> str:
+    return env.get(EnvKey.GH_TOKEN) or env.get(EnvKey.GITHUB_TOKEN) or ""
 
-    try:
-        decision = resolve(args)
-    except GateError as error:
-        print(f"::error::release gate: {error}", file=sys.stderr)
-        return 1
+
+def _run_resolve(args: argparse.Namespace) -> str:
     plan = build_release_plan(
-        decision,
+        resolve(args),
         full_ci_run_id=args.ci_run_id,
         issue=args.issue,
         publish_pypi_enabled=env.flag_value(args.publish_pypi),
@@ -613,13 +804,99 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"Releasing {plan.tag} from {plan.sha}: full CI run {plan.full_ci_run_id} is green "
         f"on that exact SHA (dry run: {str(plan.dry_run).lower()})"
     )
-    print(line)
-    if args.output:
-        with args.output.open("a", encoding="utf-8") as output:
-            output.write(f"plan={plan.to_json()}\n")
-    if args.summary:
-        with args.summary.open("a", encoding="utf-8") as summary:
-            summary.write(line + "\n")
+    _append(args.output, f"plan={plan.to_json()}")
+    _append(args.summary, line)
+    return line
+
+
+def _run_plan_publication(args: argparse.Namespace) -> str:
+    assets = {path.name: sha256_of(path) for path in args.assets.iterdir()}
+    plan = plan_publication(fetch_releases(args.repo, _token()), args.tag, args.sha, assets)
+    _append(args.output, f"plan={plan.to_json()}")
+    return f"{args.tag} on GitHub: {plan.to_json()}"
+
+
+def _run_check_pypi(args: argparse.Namespace) -> str:
+    wheels = {path.name: sha256_of(path) for path in args.dist.iterdir()}
+    sums = parse_sums(args.sums.read_text(encoding="utf-8"))
+    missing = missing_from_pypi(wheels, sums, fetch_pypi(args.tag))
+    return f"PyPI lacks {len(missing)} of {len(wheels)} wheels: {', '.join(missing) or 'none'}"
+
+
+def _is_dry_run(raw_needs: str) -> bool:
+    guard = _need_entry(parse_needs_json(raw_needs), "guard")
+    plan = parse_release_plan_json(guard.plan_json) if guard is not None else None
+    return plan is not None and plan.dry_run
+
+
+def _run_gate_finalize(args: argparse.Namespace) -> str:
+    plan = evaluate_finalize_gate(args.needs_json)
+    _append(args.output, f"plan={plan.to_json()}")
+    if _is_dry_run(args.needs_json):
+        line = f"Dry run of {plan.tag}: nothing was published"
+    elif plan.allow_finalize:
+        line = f"{plan.tag} may be promoted (PyPI skipped: {str(plan.pypi_skipped).lower()})"
+    else:
+        line = (
+            f"{plan.tag or 'The release'} is not promoted: a publishing job did not succeed. "
+            "A release that is already on GitHub stays a pre-release and is not latest. "
+            "Use 'Re-run failed jobs' on this run"
+        )
+    _append(args.summary, line)
+    return line
+
+
+def _run_plan_finalize(args: argparse.Namespace) -> str:
+    plan = plan_promotion(fetch_releases(args.repo, _token()), args.tag)
+    _append(args.output, f"plan={plan.to_json()}")
+    return f"{args.tag}: {plan.to_json()}"
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add(name: str, run: Callable[[argparse.Namespace], str]) -> argparse.ArgumentParser:
+        command = sub.add_parser(name)
+        command.set_defaults(run=run)
+        command.add_argument("--repo", default=env.get(EnvKey.GITHUB_REPOSITORY, "forge-ci/bosn"))
+        command.add_argument("--output", type=Path)
+        command.add_argument("--summary", type=Path)
+        return command
+
+    cmd = add("resolve", _run_resolve)
+    cmd.add_argument("--candidate-sha", required=True)
+    cmd.add_argument("--ci-run-id", required=True)
+    cmd.add_argument("--issue", default="")
+    cmd.add_argument("--dry-run", default="true", choices=("true", "false"))
+    cmd.add_argument("--publish-pypi", default="")
+
+    cmd = add("plan-publication", _run_plan_publication)
+    cmd.add_argument("--tag", required=True)
+    cmd.add_argument("--sha", required=True)
+    cmd.add_argument("--assets", type=Path, required=True)
+
+    cmd = add("check-pypi", _run_check_pypi)
+    cmd.add_argument("--tag", required=True)
+    cmd.add_argument("--dist", type=Path, required=True)
+    cmd.add_argument("--sums", type=Path, required=True)
+
+    cmd = add("gate-finalize", _run_gate_finalize)
+    cmd.add_argument("--needs-json", required=True)
+
+    cmd = add("plan-finalize", _run_plan_finalize)
+    cmd.add_argument("--tag", required=True)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    run = cast("Callable[[argparse.Namespace], str]", args.run)
+    try:
+        print(run(args))
+    except GateError as error:
+        print(f"::error::release gate: {error}", file=sys.stderr)
+        return 1
     return 0
 
 

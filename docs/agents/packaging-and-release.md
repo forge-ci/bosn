@@ -77,10 +77,29 @@ Detailed settled decisions extracted from root [AGENTS.md](../../AGENTS.md) (`GE
   `workflow_dispatch` of `ci.yml` from `main` named `CI full <SHA>`, completed `success`, with
   every full-tier cell (`ci/verify_full_coverage.py`'s `REQUIRED`) and `Full CI coverage` successful;
   tag `v<version>` is new or already names that SHA; a named issue is open and names the same SHA and tag.
-  The tag is created only by the final `GitHub release` job (`gh release create --target <SHA>`), after PyPI.
-- **Retry by dispatching the same SHA again**, never by bumping the version: every
-  publishing step is idempotent (PyPI and GitHub assets are byte-compared, only missing
-  files are uploaded). `auto-release.yml` has no push or tag trigger.
+  The tag is created only by the `GitHub release` job (`gh release create --target <SHA>`).
+- **Publishing order: GitHub, PyPI, promotion (REL-016).** `github-release` publishes every asset
+  with `SHA256SUMS` as a **pre-release**. `publish-pypi` downloads the wheels from that release,
+  checks them with `sha256sum --check` and uploads those files. `finalize` then makes it a full
+  release and "latest", and reports to the release-request issue. "Latest" therefore never names a
+  version PyPI lacks. A pre-release whose run is red means that PyPI is not complete.
+- **Retry with "Re-run failed jobs" on the same run** once anything is published, never by
+  bumping the version. That keeps the built wheels. A new dispatch of the same SHA builds them
+  again, and it is refused if they differ from the published ones. Before anything is published,
+  a new dispatch is fine.
+
+  | State found | What happens |
+  |---|---|
+  | No release | Create the pre-release |
+  | Draft left by an interrupted upload | Send the files again, then publish it as a pre-release |
+  | Release holds the same files | Nothing to publish; go on to PyPI |
+  | Release holds other files | Refuse; published files are never replaced |
+  | PyPI has some of the wheels, identical | Upload only the missing ones |
+  | PyPI has a wheel with other bytes | Refuse; the release stays a pre-release |
+  | PyPI publishing switched off | Promote without PyPI and say so in the summary |
+  | Already promoted | No change; "latest" never moves back to an older version |
+
+  `auto-release.yml` has no push or tag trigger.
   `tests/test_auto_release_guard.py` holds the gate and that wiring.
 - **A release is exactly four `cp310-abi3` wheels**: Linux x86_64 (`manylinux_2_39`, so glibc
   ≥ 2.39), Windows x86_64, and both Darwin targets. No sdist.

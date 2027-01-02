@@ -178,9 +178,11 @@ class ReleaseWiringTests(unittest.TestCase):
         self.assertIn("ci/stage_debug_symbols.py check-wheels dist/*.whl", workflow)
         self.assertIn("ci/stage_debug_symbols.py package --symbols symbols", workflow)
         self.assertIn("--out symbols-dist/SHA256SUMS", workflow)
+        # The symbols artifact is unpacked into `assets` and released from there.
         self.assertIn(
-            'gh release create "$RELEASE_TAG" dist/*.whl widget-dist/* symbols-dist/*', workflow
+            "name: bosn-symbols-release-${{ env.RELEASE_TAG }}\n          path: assets\n", workflow
         )
+        self.assertIn('gh release create "$RELEASE_TAG" assets/*', workflow)
 
     def test_full_ci_wheel_lanes_split_symbols_the_same_way(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

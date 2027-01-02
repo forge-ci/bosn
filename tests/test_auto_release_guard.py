@@ -252,6 +252,7 @@ def test_resolve_writes_the_release_only_after_every_check(
         tag="v0.1.9",
         sha=sha,
         dry_run=False,
+        publish_github=True,
         publish_pypi=True,
         full_ci_run_id="7",
         issue="5",
@@ -302,15 +303,17 @@ def test_every_job_waits_for_the_guard_and_the_guard_runs_the_gate() -> None:
         assert reaches_guard(name), name
         if name == "publish-pypi":
             assert job["if"] == "${{ fromJSON(needs.guard.outputs.plan || '{}').publish_pypi }}"
-        elif name == "github-release-gate":
+        elif name == "finalize-gate":
             assert job["if"] == "${{ !cancelled() }}"
             assert "guard" in job["needs"]
         elif name == "github-release":
+            assert job["if"] == "${{ fromJSON(needs.guard.outputs.plan || '{}').publish_github }}"
+        elif name == "finalize":
             expected_gate = (
                 "${{ always() && !cancelled() "
-                "&& needs.github-release-gate.result == 'success' "
-                "&& fromJSON(needs.github-release-gate.outputs.plan || '{}')"
-                ".allow_github_release }}"
+                "&& needs.finalize-gate.result == 'success' "
+                "&& fromJSON(needs.finalize-gate.outputs.plan || '{}')"
+                ".allow_finalize }}"
             )
             assert job["if"] == expected_gate
         else:
@@ -322,12 +325,9 @@ def test_the_tag_is_created_only_by_the_release_job_at_the_guarded_sha() -> None
     assert "git tag" not in text and "git push" not in text
     job = release_workflow()["jobs"]["github-release"]
     (create,) = [s for s in job["steps"] if "gh release create" in s.get("run", "")]
-    assert (
-        create["env"]["RELEASE_SHA"]
-        == "${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').sha }}"
-    )
+    assert job["env"]["RELEASE_SHA"] == "${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}"
     assert '--target "$RELEASE_SHA"' in create["run"]
-    assert "allow_github_release" in job["if"]
+    assert "publish_github" in job["if"]
 
 
 def test_desktop_artifact_stays_source_bound_and_separate_from_four_wheels() -> None:
@@ -368,10 +368,20 @@ def test_desktop_artifact_stays_source_bound_and_separate_from_four_wheels() -> 
     assert "ci/widget_artifact.py verify" in commands
     assert '--source-sha "$RELEASE_SHA"' in commands
     assert "twine check --strict dist/*" in commands
-    release = "\n".join(step.get("run", "") for step in jobs["github-release"]["steps"])
-    assert "for asset in dist/*.whl widget-dist/*" in release
-    assert 'cmp "$asset"' in release
-    assert 'gh release create "$RELEASE_TAG" dist/*.whl widget-dist/*' in release
+    steps = jobs["github-release"]["steps"]
+    downloads = {
+        step["with"]["name"]: step["with"]["path"]
+        for step in steps
+        if step.get("uses", "").startswith("actions/download-artifact@")
+    }
+    assert downloads == {
+        "bosn-release-${{ env.RELEASE_TAG }}": "assets",
+        "bosn-desktop-${{ env.RELEASE_TAG }}": "assets",
+        "bosn-symbols-release-${{ env.RELEASE_TAG }}": "assets",
+    }
+    release = "\n".join(step.get("run", "") for step in steps)
+    assert "sha256sum --check --strict SHA256SUMS" in release
+    assert 'gh release create "$RELEASE_TAG" assets/*' in release
 
 
 @pytest.mark.parametrize(
