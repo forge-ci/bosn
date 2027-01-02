@@ -72,7 +72,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forge-ci/ci.yml
-          ref: 0be03ae22910d4dbcae02a4211e305dc239fb508
+          ref: df1c431ca20ce882d9106e03b62f4fb8d7e33819
           path: .ci-lint
           persist-credentials: false
           sparse-checkout: ci_lint
@@ -153,7 +153,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: forge-ci/ci.yml
-          ref: 0be03ae22910d4dbcae02a4211e305dc239fb508
+          ref: df1c431ca20ce882d9106e03b62f4fb8d7e33819
           path: .ci-lint
           persist-credentials: false
           sparse-checkout: ci_lint
