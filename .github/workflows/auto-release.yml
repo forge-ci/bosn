@@ -12,7 +12,7 @@ name: Release
 # full-tier dispatch of ci.yml from main named `CI full <SHA>`, completed
 # green with every full-tier cell, and the SHA is reachable from main. Every
 # build and publishing job needs the guard, so the tag `v<version>` (created
-# by `gh release create --target <SHA>` in the last job) and every upload
+# by `gh release create --target <SHA>` in github-release) and every upload
 # happen only after it. An optional release-request issue must name the same
 # `candidate_sha:` and `tag:`; the release reports back to it.
 #
@@ -30,8 +30,14 @@ name: Release
 # pypi.org as the trusted publisher for `bosn`: repository forge-ci/bosn,
 # workflow `auto-release.yml`, environment `pypi`. PyPI matches both names
 # exactly, so renaming this file or the environment breaks publishing. No PyPI
-# token is stored. Every publishing step is idempotent: a re-run verifies what
-# is already published and uploads only what is missing.
+# token is stored.
+#
+# Order (REL-016): GitHub first, as a pre-release; then PyPI, with the wheels
+# downloaded from that release and checked against its SHA256SUMS; then
+# `finalize` makes it a full release and "latest". So "latest" never names a
+# version that PyPI lacks: if PyPI fails, the release stays a pre-release.
+# After a failure use "Re-run failed jobs" on the same run. It keeps the built
+# wheels; a new dispatch builds new ones, which cannot replace published files.
 
 on:
   workflow_dispatch:
@@ -431,9 +437,81 @@ jobs:
           path: symbols-dist/*
           if-no-files-found: error
 
+  github-release:
+    name: GitHub release
+    needs: [guard, collect]
+    if: ${{ fromJSON(needs.guard.outputs.plan || '{}').publish_github }}
+    env:
+      RELEASE_TAG: ${{ fromJSON(needs.guard.outputs.plan || '{}').tag }}
+      RELEASE_SHA: ${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}
+          sparse-checkout: |
+            ci/release_gate.py
+            ci/_env.py
+            ci/verify_full_coverage.py
+            ci/verify_release.py
+            ci/ci_queue_timing.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bosn-release-${{ env.RELEASE_TAG }}
+          path: assets
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bosn-desktop-${{ env.RELEASE_TAG }}
+          path: assets
+
+      # Includes SHA256SUMS, which lists every other asset.
+      - uses: actions/download-artifact@v4
+        with:
+          name: bosn-symbols-release-${{ env.RELEASE_TAG }}
+          path: assets
+
+      - name: The release set matches its SHA256SUMS
+        run: cd assets && sha256sum --check --strict SHA256SUMS
+
+      - name: Plan what is left to publish
+        id: publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 ci/release_gate.py plan-publication
+          --tag "$RELEASE_TAG" --sha "$RELEASE_SHA" --assets assets
+          --output "$GITHUB_OUTPUT"
+
+      # The tag is created here, by `--target`, after the guard's full-CI check.
+      - name: Create the pre-release with every asset
+        if: ${{ fromJSON(steps.publication.outputs.plan || '{}').create }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$RELEASE_TAG" assets/*
+          --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SHA"
+          --generate-notes --prerelease
+
+      # `gh release create` uploads to a draft first. One is left if it was cut off.
+      - name: Finish an interrupted draft
+        if: ${{ fromJSON(steps.publication.outputs.plan || '{}').resume_draft }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+
   publish-pypi:
     name: Publish to PyPI
-    needs: [guard, collect]
+    needs: [guard, github-release]
     if: ${{ fromJSON(needs.guard.outputs.plan || '{}').publish_pypi }}
     env:
       RELEASE_TAG: ${{ fromJSON(needs.guard.outputs.plan || '{}').tag }}
@@ -441,43 +519,40 @@ jobs:
     # Must equal the environment on the PyPI trusted-publisher entry.
     environment: pypi
     permissions:
+      contents: read
       # PyPI trusted publishing: the OIDC token is exchanged for a short-lived
       # upload token, so no PyPI credential is stored in this repository.
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: bosn-release-${{ env.RELEASE_TAG }}
-          path: dist
+          ref: ${{ fromJSON(needs.guard.outputs.plan || '{}').sha }}
+          sparse-checkout: |
+            ci/release_gate.py
+            ci/_env.py
+            ci/verify_full_coverage.py
+            ci/verify_release.py
+            ci/ci_queue_timing.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
 
-      # PyPI never lets a filename be replaced. A re-run, or a recovery after a
-      # partial upload, must prove that every file PyPI already holds is
-      # byte-identical to this build; only the missing ones are then uploaded.
-      - name: Refuse if PyPI already holds different bytes
+      - name: Take the wheels from the GitHub release and check them
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version="${RELEASE_TAG#v}"
-          status="$(curl -sS -o pypi.json -w '%{http_code}' \
-            "https://pypi.org/pypi/bosn/${version}/json")"
-          if [[ "$status" == "404" ]]; then
-            echo "bosn ${version} is not on PyPI yet"
-            exit 0
-          fi
-          [[ "$status" == "200" ]] || { echo "::error::PyPI returned HTTP $status" >&2; exit 1; }
-          for wheel in dist/*.whl; do
-            name="$(basename "$wheel")"
-            published="$(jq -r --arg name "$name" \
-              '.urls[] | select(.filename == $name) | .digests.sha256' pypi.json)"
-            if [[ -z "$published" ]]; then
-              echo "$name: not on PyPI yet"
-            elif [[ "$published" == "$(sha256sum "$wheel" | awk '{print $1}')" ]]; then
-              echo "$name: already on PyPI, identical"
-            else
-              echo "::error::$name differs from the copy already on PyPI" >&2
-              exit 1
-            fi
-          done
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir released \
+            --pattern '*.whl' --pattern SHA256SUMS
+          (cd released && sha256sum --check --strict --ignore-missing SHA256SUMS)
+          mkdir dist
+          cp released/*.whl dist/
+          python3 ci/verify_release.py wheels --tag "$RELEASE_TAG" dist
+
+      - name: Refuse unreleased wheels, or other bytes already on PyPI
+        run: >-
+          python3 ci/release_gate.py check-pypi
+          --tag "$RELEASE_TAG" --dist dist --sums released/SHA256SUMS
 
       - name: Publish the wheels PyPI does not have yet
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
@@ -485,14 +560,14 @@ jobs:
           packages-dir: dist
           skip-existing: true
 
-  github-release-gate:
-    name: Gate GitHub release
-    needs: [guard, collect, publish-pypi]
+  finalize-gate:
+    name: Gate release promotion
+    needs: [guard, github-release, publish-pypi]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
-      plan: ${{ steps.gate.outputs.plan }} # ci-plan: ci/release_gate.py::GithubReleaseGatePlan
+      plan: ${{ steps.gate.outputs.plan }} # ci-plan: ci/release_gate.py::FinalizeGatePlan
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -505,72 +580,68 @@ jobs:
             ci/ci_queue_timing.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Evaluate GitHub release gate
+      - name: Evaluate the promotion gate
         id: gate
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: >-
-          python3 ci/release_gate.py gate-github-release
+          python3 ci/release_gate.py gate-finalize
           --needs-json "$NEEDS_JSON" --output "$GITHUB_OUTPUT"
+          --summary "$GITHUB_STEP_SUMMARY"
 
-  github-release:
-    name: GitHub release
-    needs: [github-release-gate]
-    # After PyPI succeeds, or when PyPI publishing is switched off; never after
-    # a failed upload, so a GitHub release never advertises a version PyPI lacks.
-    if: ${{ always() && !cancelled() && needs.github-release-gate.result == 'success' && fromJSON(needs.github-release-gate.outputs.plan || '{}').allow_github_release }}
+  finalize:
+    name: Promote and report the release
+    needs: [finalize-gate]
+    # After PyPI succeeded, or when PyPI publishing is switched off; never after
+    # a failed upload, so "latest" never advertises a version PyPI lacks.
+    if: ${{ always() && !cancelled() && needs.finalize-gate.result == 'success' && fromJSON(needs.finalize-gate.outputs.plan || '{}').allow_finalize }}
     env:
-      RELEASE_TAG: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').tag }}
+      RELEASE_TAG: ${{ fromJSON(needs.finalize-gate.outputs.plan || '{}').tag }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
       issues: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: bosn-release-${{ env.RELEASE_TAG }}
-          path: dist
+          ref: ${{ fromJSON(needs.finalize-gate.outputs.plan || '{}').sha }}
+          sparse-checkout: |
+            ci/release_gate.py
+            ci/_env.py
+            ci/verify_full_coverage.py
+            ci/verify_release.py
+            ci/ci_queue_timing.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: bosn-desktop-${{ env.RELEASE_TAG }}
-          path: widget-dist
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: bosn-symbols-release-${{ env.RELEASE_TAG }}
-          path: symbols-dist
-
-      # The tag is created here, by `--target`, after the guard's full-CI check.
-      - name: Create, or verify the existing release's assets
-        shell: bash
+      - name: Plan the promotion
+        id: promotion
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').sha }}
-          PYPI_SKIPPED: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').pypi_skipped }}
-        run: |
-          set -euo pipefail
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            existing="$(mktemp -d)"
-            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$existing"
-            for asset in dist/*.whl widget-dist/* symbols-dist/*; do
-              cmp "$asset" "$existing/$(basename "$asset")"
-            done
-          else
-            gh release create "$RELEASE_TAG" dist/*.whl widget-dist/* symbols-dist/* \
-              --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SHA" --generate-notes
-          fi
-          if [[ "$PYPI_SKIPPED" == "true" ]]; then
-            echo "PyPI: not published (vars.PUBLISH_PYPI is not 'true')." >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: >-
+          python3 ci/release_gate.py plan-finalize
+          --tag "$RELEASE_TAG" --output "$GITHUB_OUTPUT"
+
+      - name: Turn the pre-release into the full release
+        if: ${{ fromJSON(steps.promotion.outputs.plan || '{}').promote }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ fromJSON(steps.promotion.outputs.plan || '{}').latest }}
+        run: >-
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
+          --prerelease=false --latest="$LATEST"
+
+      - name: Note that PyPI publishing is switched off
+        if: ${{ fromJSON(needs.finalize-gate.outputs.plan || '{}').pypi_skipped }}
+        run: echo "PyPI was not published (vars.PUBLISH_PYPI is not 'true')." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report to the release-request issue
-        if: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').report_issue }}
+        if: ${{ fromJSON(needs.finalize-gate.outputs.plan || '{}').report_issue }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').issue }}
-          RELEASE_SHA: ${{ fromJSON(needs.github-release-gate.outputs.plan || '{}').sha }}
+          ISSUE: ${{ fromJSON(needs.finalize-gate.outputs.plan || '{}').issue }}
+          RELEASE_SHA: ${{ fromJSON(needs.finalize-gate.outputs.plan || '{}').sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
