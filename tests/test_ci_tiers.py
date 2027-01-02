@@ -84,7 +84,7 @@ def test_native_backend_and_compiler_fixtures_have_provisioned_tools() -> None:
         # a call-site `version:` downgrades every run once soldr releases.
         assert "version" not in steps[soldr]["with"]
         declared = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]
-        assert steps[soldr]["with"].get("toolchain", declared["channel"]) == "1.95.0"
+        assert steps[soldr]["with"].get("toolchain", declared["channel"]) == "nightly-2026-11-13"
         if job is CI["jobs"]["rust"]:
             assert {"rustfmt", "clippy"} <= set(declared["components"])
 

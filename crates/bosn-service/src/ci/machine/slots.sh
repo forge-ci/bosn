@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # The shared engine's slot table (#544), run inside the engine as
 # `sh -ec <this> sh <op> [args]`. Every operation holds one lock, so a
 # lease never races a retirement. /run is the engine's private tmpfs: the

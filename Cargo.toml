@@ -120,7 +120,7 @@ cognitive_complexity = "warn"
 too_many_lines = "warn"
 
 # `soldr lint` (soldr#3958, forge-ci/ci.yml#775) is bosn's sole lint front door
-# for both Rust and Python (`steps = ["fmt", "clippy", "python"]`), on the host:
+# for both Rust and Python (`steps = ["fmt", "clippy", "python", "shell"]`), on the host:
 # lint never runs under bosn. It is the local gate's host `lint` lane and the
 # remote `lint` job's command. The extras run only the repo-specific boundary
 # and policy guards (`ci/verify_kernel_boundary.py`, `ci/lint.py --no-soldr`),
@@ -133,7 +133,7 @@ too_many_lines = "warn"
 # soldr's built-in `basedpyright` step is disabled while pyrighter runs as a
 # managed `soldr lint` extra (forge-ci/pyrighter#8/#14).
 [workspace.metadata.soldr.lint]
-steps = ["fmt", "clippy", "python"]
+steps = ["fmt", "clippy", "python", "shell"]
 python = { basedpyright = { mode = "off" } }
 extra = [
   ["python3", "ci/verify_kernel_boundary.py"],

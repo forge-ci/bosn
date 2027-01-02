@@ -6,7 +6,7 @@ Settled decisions, recorded so they are not re-litigated. Change them only with 
 ## Unified `soldr lint`-Only + `zccache fp` Mandate (`forge-ci/ci.yml#775`, `GEN-039`, `GATE-016`)
 
 - **ALL linting (Rust AND Python) MUST run exclusively through `soldr lint`** — NO standalone `ruff`, `basedpyright`, `cargo clippy`, or `cargo fmt` calls outside `soldr lint` (including in `ci/lint.py`, `ci/local_gate.py`, `.clud/settings.json`, or CI workflows).
-- Root `Cargo.toml` `[workspace.metadata.soldr.lint]` configures `steps = ["fmt", "clippy", "python"]` plus repo-specific extras (`ci/verify_kernel_boundary.py` and `ci/lint.py --no-soldr`).
+- Root `Cargo.toml` `[workspace.metadata.soldr.lint]` configures `steps = ["fmt", "clippy", "python", "shell"]` plus repo-specific extras (`ci/verify_kernel_boundary.py` and `ci/lint.py --no-soldr`).
 - Invoke workspace lint with **`soldr lint --check --locked --features bosn-python/embedded-python-tests`** (do NOT pass the `rust` subcommand for the workspace lane, as `soldr lint rust` skips the built-in `python` step). The excluded pure-Rust widget crate uses `soldr lint rust --check --locked --manifest-path crates/bosn-widget/Cargo.toml` (or `--only fmt` for format-only checks).
 - **Warm lint SLA:** `< 120s` warm, `~12s` target, backed by client-side `zccache fp` fingerprint caching (`zccache fp --cache-file .cache/soldr-lint-fp.json check|mark-success|mark-failure`) in `./lint` (`ci/lint.py`), which returns in `< 1s` on unchanged trees. Pass `--no-cache` to `./lint` to bypass `zccache fp`.
 - **Lint never runs under bosn (`GATE-016`):** always lint on the host. Pushes from clud sessions are gated by `.clud/settings.json` `pr_checks`, which runs `python3 ci/lint.py` (`zccache fp` + unified `soldr lint`).

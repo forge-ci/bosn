@@ -6,7 +6,7 @@ individual diagnostic commands and never proves or stamps a gate pass.
 
 - lint: the attested host soldr lanes `lint` and `lint-widget`. Lint never
   runs under bosn; `soldr lint` only: rustfmt, Clippy, Ruff, and pyrighter
-  (`steps = ["fmt", "clippy", "python"]`), plus Cargo.toml extras (kernal-api
+  (`steps = ["fmt", "clippy", "python", "shell"]`), plus Cargo.toml extras (kernal-api
   boundary and repository guards).
 - py-static: Python linting via `soldr lint python --check`.
 - guards: the repository lints (CI policy, Ctrl-C handlers, vcpkg) and the
@@ -32,7 +32,7 @@ from _env import EnvKey
 ROOT = Path(__file__).resolve().parent.parent
 
 # The forge-ci/ci.yml commit whose ci-lint this repository's gate is checked by.
-CI_LINT = "git+https://github.com/forge-ci/ci.yml@0be03ae22910d4dbcae02a4211e305dc239fb508"
+CI_LINT = "git+https://github.com/forge-ci/ci.yml@df1c431ca20ce882d9106e03b62f4fb8d7e33819"
 
 PY = ["uv", "run", "--no-project", "--python", "3.13", "--with", "pyyaml==6.0.2", "python"]
 

@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Answers every TCP connection on port 8080 with the row count read from the database.
 set -eu
 # PID 1 gets no default signal handling; without this every stop waits out its grace period.

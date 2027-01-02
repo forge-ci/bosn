@@ -536,7 +536,6 @@ mod conformance_tests {
         parse_act_adapter_json(&serde_json::to_vec(&adapter_document()).unwrap()).unwrap()
     }
     #[test]
-    #[expect(clippy::cognitive_complexity, reason = "baseline, ci.yml#229")]
     fn every_event_mode_combination_is_explicit() {
         for event in [ActEvent::PullRequest, ActEvent::Push, ActEvent::Release] {
             for mode in [ActMode::Minimal, ActMode::Test, ActMode::Full] {

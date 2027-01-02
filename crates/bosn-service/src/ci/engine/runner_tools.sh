@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 set -euo pipefail
 # Archives from the publishers' GitHub release asset digests. The installed
 # generation is saved by bosn's existing inner-.complete tool-cache protocol.

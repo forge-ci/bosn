@@ -1,7 +1,7 @@
 """Unified lint driver for bosn (forge-ci/ci.yml#775).
 
 All Rust and Python linting runs exclusively through `soldr lint` (configured in
-`Cargo.toml` `[workspace.metadata.soldr.lint]` with `steps = ["fmt", "clippy", "python"]`).
+`Cargo.toml` `[workspace.metadata.soldr.lint]` with `steps = ["fmt", "clippy", "python", "shell"]`).
 Client-side `zccache fp` fingerprint caching skips unchanged local invocations in <1s;
 pass `--no-cache` to bypass the fingerprint cache.
 

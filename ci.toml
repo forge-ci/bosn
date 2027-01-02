@@ -11,7 +11,7 @@
 # `local-gate.toml`, and declaring both is a GATE-001 violation.
 schema  = 3
 profile = "rust-pypi-app"
-linter  = "forge-ci/ci.yml@0be03ae22910d4dbcae02a4211e305dc239fb508"
+linter  = "forge-ci/ci.yml@df1c431ca20ce882d9106e03b62f4fb8d7e33819"
 
 # ── Platforms ────────────────────────────────────────────────────────────────
 # Linux is the only native CI host here: every ci.yml job runs `ubuntu-latest`.
@@ -179,3 +179,24 @@ setup-uv          = { require = { save-cache = "plan" } }
 # ── Publish ──────────────────────────────────────────────────────────────────
 [publish]
 pypi = { auth = "oidc", environment = "pypi", mode = "mock" }
+
+[[exceptions]]
+rule    = "ACT-003"
+path    = ".github/workflows/ci.yml"
+reason  = "`--act` lets `bosn ci run --mode` raise a pull request's tier in a local replay; hosted runs never set ACT"
+issue   = "https://github.com/forge-ci/bosn/issues/969"
+expires = "2027-03-31"
+
+[[exceptions]]
+rule    = "GATE-020"
+path    = "ci-attestations.yml"
+reason  = "The three Python gates are attested on the combined `lint` lane, which runs them through `soldr lint`; splitting the lane is its own change"
+issue   = "https://github.com/forge-ci/bosn/issues/969"
+expires = "2027-03-31"
+
+[[exceptions]]
+rule    = "REL-016"
+path    = ".github/workflows/auto-release.yml"
+reason  = "publish-pypi does not yet wait for the GitHub Release; the release-chain fix is assigned and lands on its own"
+issue   = "https://github.com/forge-ci/bosn/issues/969"
+expires = "2027-01-31"

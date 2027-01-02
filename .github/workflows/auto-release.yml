@@ -143,7 +143,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.95.0
+          toolchain: nightly-2026-11-13
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -154,7 +154,7 @@ jobs:
         uses: forge-ci/setup-soldr@v0
         with:
           verdicts: "off"
-          toolchain: "1.95.0"
+          toolchain: nightly-2026-11-13
           prebuild-deps: none
 
       - name: Test replacement of a running Windows daemon executable
@@ -247,7 +247,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.95.0
+          toolchain: nightly-2026-11-13
 
       - name: Set up Soldr Darwin target
         uses: forge-ci/setup-soldr@v0 # v0.9.82 or later (floating major)
@@ -259,7 +259,7 @@ jobs:
         run: soldr prepare --target "${{ matrix.target }}" --github-env "$GITHUB_ENV"
 
       - name: Install Rust standard library for Darwin target
-        run: soldr rustup target add "${{ matrix.target }}" --toolchain 1.95.0
+        run: soldr rustup target add "${{ matrix.target }}" --toolchain nightly-2026-11-13
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
