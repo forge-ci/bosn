@@ -18,7 +18,7 @@ mode = "enforce"
 
 # Lint never runs under bosn; soldr lint only (GATE-016, forge-ci/ci.yml#775):
 # the remote `lint` job runs this exact host soldr lane command — rustfmt,
-# Clippy, and Python (Ruff + pyrighter) via `steps = ["fmt", "clippy", "python"]`,
+# Clippy, and Python (Ruff + pyrighter) via `steps = ["fmt", "clippy", "python", "shell"]`,
 # plus Cargo.toml extras (kernal-api boundary and repository guards).
 # Widget linting runs in the path-selected `widget` job; cross-target wheel
 # checks run in the parallel `cross-check` job (forge-ci/ci.yml#758).

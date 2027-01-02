@@ -179,3 +179,17 @@ setup-uv          = { require = { save-cache = "plan" } }
 # ── Publish ──────────────────────────────────────────────────────────────────
 [publish]
 pypi = { auth = "oidc", environment = "pypi", mode = "mock" }
+
+[[exceptions]]
+rule    = "ACT-003"
+path    = ".github/workflows/ci.yml"
+reason  = "`--act` lets `bosn ci run --mode` raise a pull request's tier in a local replay; hosted runs never set ACT"
+issue   = "https://github.com/forge-ci/bosn/issues/969"
+expires = "2027-03-31"
+
+[[exceptions]]
+rule    = "GATE-020"
+path    = "ci-attestations.yml"
+reason  = "The three Python gates are attested on the combined `lint` lane, which runs them through `soldr lint`; splitting the lane is its own change"
+issue   = "https://github.com/forge-ci/bosn/issues/969"
+expires = "2027-03-31"

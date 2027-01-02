@@ -6,7 +6,7 @@ individual diagnostic commands and never proves or stamps a gate pass.
 
 - lint: the attested host soldr lanes `lint` and `lint-widget`. Lint never
   runs under bosn; `soldr lint` only: rustfmt, Clippy, Ruff, and pyrighter
-  (`steps = ["fmt", "clippy", "python"]`), plus Cargo.toml extras (kernal-api
+  (`steps = ["fmt", "clippy", "python", "shell"]`), plus Cargo.toml extras (kernal-api
   boundary and repository guards).
 - py-static: Python linting via `soldr lint python --check`.
 - guards: the repository lints (CI policy, Ctrl-C handlers, vcpkg) and the

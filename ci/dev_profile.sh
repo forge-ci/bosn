@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by ./install, ./lint, ./test and manifest tasks: the one place the
 # dev/test wheel profile default is written (AGENTS.md, "Test install profile").
 # BOSN_WHEEL_PROFILE is a uv cache key (pyproject.toml), so every `uv sync`
